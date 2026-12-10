@@ -41,6 +41,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
 
 /**
  * Ecrã 01 (Entrar / Registar) — versão de teste da ligação ao Firebase.
@@ -52,6 +53,7 @@ fun LoginScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
+    val webClientId = stringResource(R.string.default_web_client_id)
 
     var user by remember { mutableStateOf(auth.currentUser) }
     var email by remember { mutableStateOf("") }
@@ -98,7 +100,7 @@ fun LoginScreen() {
         message = null
         // default_web_client_id é gerado pelo plugin google-services a partir do google-services.json
         val googleOption = GetSignInWithGoogleOption
-            .Builder(context.getString(R.string.default_web_client_id))
+            .Builder(webClientId)
             .build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(googleOption)
