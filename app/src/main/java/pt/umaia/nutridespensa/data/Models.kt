@@ -1,0 +1,196 @@
+package pt.umaia.nutridespensa.data
+
+/**
+ * Valores nutricionais por 100 g (ou 100 ml). É a base de referência usada em toda a app;
+ * os rótulos que vêm "por porção" são convertidos no ecrã de confirmação.
+ * Um campo a null significa "não lido / desconhecido".
+ */
+data class Nutrients(
+    val kcal: Double? = null,
+    val fat: Double? = null,
+    val saturates: Double? = null,
+    val carbs: Double? = null,
+    val sugars: Double? = null,
+    val fiber: Double? = null,
+    val protein: Double? = null,
+    val salt: Double? = null,
+) {
+    operator fun get(n: Nutrient): Double? = when (n) {
+        Nutrient.KCAL -> kcal
+        Nutrient.FAT -> fat
+        Nutrient.SATURATES -> saturates
+        Nutrient.CARBS -> carbs
+        Nutrient.SUGARS -> sugars
+        Nutrient.FIBER -> fiber
+        Nutrient.PROTEIN -> protein
+        Nutrient.SALT -> salt
+    }
+
+    fun with(n: Nutrient, v: Double?): Nutrients = when (n) {
+        Nutrient.KCAL -> copy(kcal = v)
+        Nutrient.FAT -> copy(fat = v)
+        Nutrient.SATURATES -> copy(saturates = v)
+        Nutrient.CARBS -> copy(carbs = v)
+        Nutrient.SUGARS -> copy(sugars = v)
+        Nutrient.FIBER -> copy(fiber = v)
+        Nutrient.PROTEIN -> copy(protein = v)
+        Nutrient.SALT -> copy(salt = v)
+    }
+
+    /** Valores para [grams] g, tratando desconhecidos como 0. */
+    fun forGrams(grams: Double): Totals {
+        val f = grams / 100.0
+        return Totals(Nutrient.entries.associateWith { (this[it] ?: 0.0) * f })
+    }
+
+    fun toMap(): Map<String, Double?> = Nutrient.entries.associate { it.key to this[it] }
+
+    companion object {
+        fun fromMap(m: Map<*, *>?): Nutrients {
+            if (m == null) return Nutrients()
+            var n = Nutrients()
+            for (e in Nutrient.entries) n = n.with(e, (m[e.key] as? Number)?.toDouble())
+            return n
+        }
+    }
+}
+
+enum class Nutrient(val key: String, val label: String, val unit: String) {
+    KCAL("kcal", "Energia", "kcal"),
+    FAT("fat", "Lípidos", "g"),
+    SATURATES("saturates", "Saturados", "g"),
+    CARBS("carbs", "Hidratos", "g"),
+    SUGARS("sugars", "Açúcares", "g"),
+    FIBER("fiber", "Fibra", "g"),
+    PROTEIN("protein", "Proteína", "g"),
+    SALT("salt", "Sal", "g"),
+}
+
+/** Soma de nutrientes de um conjunto de alimentos (valores absolutos, não por 100 g). */
+data class Totals(val values: Map<Nutrient, Double> = emptyMap()) {
+    operator fun get(n: Nutrient): Double = values[n] ?: 0.0
+    operator fun plus(o: Totals) = Totals(Nutrient.entries.associateWith { this[it] + o[it] })
+    operator fun minus(o: Totals) = Totals(Nutrient.entries.associateWith { this[it] - o[it] })
+}
+
+enum class Sex { FEMALE, MALE }
+
+enum class Activity(val label: String, val factor: Double) {
+    SEDENTARY("Sedentário (pouco ou nenhum exercício)", 1.2),
+    LIGHT("Ligeiro (1–3 dias/semana)", 1.375),
+    MODERATE("Moderado (3–5 dias/semana)", 1.55),
+    ACTIVE("Ativo (6–7 dias/semana)", 1.725),
+    VERY_ACTIVE("Muito ativo (trabalho físico + treino)", 1.9),
+}
+
+enum class Goal(val label: String, val description: String) {
+    LOSE("Perder peso", "Défice de 15 % na energia"),
+    MAINTAIN("Manter", "Energia igual ao gasto estimado"),
+    GAIN("Ganhar músculo", "Excedente de 10 % e mais proteína"),
+}
+
+data class Profile(
+    val age: Int,
+    val sex: Sex,
+    val heightCm: Double,
+    val weightKg: Double,
+    val activity: Activity,
+)
+
+/** Metas diárias. Fibra é um mínimo e sal é um máximo; os restantes são alvos (±10 %). */
+data class Targets(
+    val kcal: Double,
+    val protein: Double,
+    val carbs: Double,
+    val fat: Double,
+    val fiber: Double = 25.0,
+    val salt: Double = 5.0,
+) {
+    fun toMap() = mapOf(
+        "kcal" to kcal, "protein" to protein, "carbs" to carbs,
+        "fat" to fat, "fiber" to fiber, "salt" to salt,
+    )
+
+    companion object {
+        fun fromMap(m: Map<*, *>?): Targets? {
+            if (m == null) return null
+            fun d(k: String) = (m[k] as? Number)?.toDouble()
+            return Targets(
+                kcal = d("kcal") ?: return null,
+                protein = d("protein") ?: return null,
+                carbs = d("carbs") ?: return null,
+                fat = d("fat") ?: return null,
+                fiber = d("fiber") ?: 25.0,
+                salt = d("salt") ?: 5.0,
+            )
+        }
+    }
+}
+
+/** Documento users/{uid}. */
+data class UserDoc(
+    val profile: Profile? = null,
+    val goal: Goal? = null,
+    val targets: Targets? = null,
+    val cloudConsent: Boolean = false,
+    val activeDietId: String? = null,
+) {
+    val onboarded get() = profile != null && goal != null && targets != null
+}
+
+enum class Source(val label: String) { LABEL("Lido do rótulo"), OFF("Open Food Facts"), MANUAL("Introduzido à mão"), CLOUD("Modelo na nuvem") }
+
+enum class Stock(val label: String) { HAVE("Tenho"), TO_BUY("Por comprar") }
+
+/** Produto da despensa: users/{uid}/products/{id}. País, fonte e unidade ficam guardados para escalar a outros países. */
+data class Product(
+    val id: String,
+    val name: String,
+    val brand: String? = null,
+    val barcode: String? = null,
+    val per100: Nutrients,
+    val source: Source,
+    val stock: Stock,
+    val country: String = "PT",
+    val unit: String = "100g",
+    val pendingSync: Boolean = false,
+)
+
+/** Alimento genérico da tabela de composição (empacotada na app). */
+data class GenericFood(
+    val id: String,
+    val name: String,
+    val category: String,
+    val per100: Nutrients,
+)
+
+enum class ItemOrigin { PANTRY, INSA }
+
+data class DietItem(
+    val origin: ItemOrigin,
+    val refId: String,
+    val name: String,
+    val grams: Double,
+)
+
+data class Meal(val name: String, val items: List<DietItem> = emptyList())
+
+/** Um dia guardado com nome: users/{uid}/diets/{id}. */
+data class Diet(
+    val id: String,
+    val name: String,
+    val meals: List<Meal>,
+    val updatedAt: Long = 0L,
+    val pendingSync: Boolean = false,
+) {
+    val isEmpty get() = meals.all { it.items.isEmpty() }
+    val allItems get() = meals.flatMap { it.items }
+
+    companion object {
+        val DEFAULT_MEALS = listOf("Pequeno-almoço", "Almoço", "Lanche", "Jantar")
+        fun empty(id: String, name: String) = Diet(id, name, DEFAULT_MEALS.map { Meal(it) })
+    }
+}
+
+/** Item acrescentado à mão na lista de compras: users/{uid}/shopping/{id}. */
+data class ManualShoppingItem(val id: String, val name: String, val checked: Boolean)
