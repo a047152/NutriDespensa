@@ -1,0 +1,293 @@
+package pt.umaia.nutridespensa.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import pt.umaia.nutridespensa.data.Connectivity
+import pt.umaia.nutridespensa.data.Diet
+import pt.umaia.nutridespensa.data.DietItem
+import pt.umaia.nutridespensa.data.GenericFood
+import pt.umaia.nutridespensa.data.GenericFoodTable
+import pt.umaia.nutridespensa.data.Goal
+import pt.umaia.nutridespensa.data.ManualShoppingItem
+import pt.umaia.nutridespensa.data.Nutrient
+import pt.umaia.nutridespensa.data.Nutrients
+import pt.umaia.nutridespensa.data.Product
+import pt.umaia.nutridespensa.data.Profile
+import pt.umaia.nutridespensa.data.Repository
+import pt.umaia.nutridespensa.data.Source
+import pt.umaia.nutridespensa.data.Stock
+import pt.umaia.nutridespensa.data.Targets
+import pt.umaia.nutridespensa.data.UserDoc
+import pt.umaia.nutridespensa.domain.FieldIssue
+import pt.umaia.nutridespensa.domain.FoodCatalog
+import pt.umaia.nutridespensa.domain.NutrientValidator
+import pt.umaia.nutridespensa.domain.Suggestion
+import pt.umaia.nutridespensa.domain.SuggestionEngine
+
+/** Produto em confirmação (ecrãs 06 → 07/07b). Nada disto vai para o Firestore sem o utilizador carregar em Guardar. */
+data class ProductDraft(
+    val editingId: String? = null,
+    val name: String = "",
+    val brand: String? = null,
+    val barcode: String? = null,
+    val values: Nutrients = Nutrients(),
+    val source: Source = Source.MANUAL,
+    val stock: Stock = Stock.HAVE,
+    /** Campos marcados na leitura (não lidos ou suspeitos) que o utilizador ainda tem de confirmar. */
+    val issues: Map<Nutrient, FieldIssue> = emptyMap(),
+    val confirmed: Set<Nutrient> = emptySet(),
+    val perPortionWarning: Boolean = false,
+    val readMillis: Long? = null,
+    val engine: String? = null,
+)
+
+/** Cópia de trabalho do dia enquanto se aplicam sugestões (ecrãs 11 → 12). */
+data class SuggestionSession(
+    val original: Diet,
+    val working: Diet,
+    val changes: List<String> = emptyList(),
+    val ignored: Set<String> = emptySet(),
+) {
+    val hasChanges get() = changes.isNotEmpty()
+}
+
+/** Estado de sessão: null = a carregar, depois o utilizador (ou ausência dele). */
+sealed interface Session {
+    data object Loading : Session
+    data object SignedOut : Session
+    data class SignedIn(val user: FirebaseUser, val doc: UserDoc?) : Session
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val auth = FirebaseAuth.getInstance()
+    private val firebaseUser = MutableStateFlow(auth.currentUser)
+    private val authListener = FirebaseAuth.AuthStateListener { firebaseUser.value = it.currentUser }
+
+    var repo: Repository? = null
+        private set
+
+    val generic: List<GenericFood> = GenericFoodTable.load(app)
+    private val genericById = generic.associateBy { it.id }
+
+    val online: StateFlow<Boolean> = Connectivity.observe(app)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Connectivity.isOnline(app))
+
+    private val _lastSync = MutableStateFlow<Long?>(null)
+    val lastSync = _lastSync.asStateFlow()
+
+    private val userPending = MutableStateFlow(0)
+    private val productsPending = MutableStateFlow(0)
+    private val dietsPending = MutableStateFlow(0)
+    val pendingWrites: StateFlow<Int> = combine(userPending, productsPending, dietsPending) { a, b, c -> a + b + c }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private fun markSync(info: Repository.SyncInfo, pending: MutableStateFlow<Int>) {
+        pending.value = info.pending
+        if (info.fromServer && info.pending == 0) _lastSync.value = System.currentTimeMillis()
+    }
+
+    private val repoFlow = firebaseUser.map { u -> u?.let { Repository(it.uid) }.also { repo = it } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, auth.currentUser?.let { Repository(it.uid) })
+
+    val session: StateFlow<Session> = repoFlow.flatMapLatest { r ->
+        val u = firebaseUser.value
+        if (r == null || u == null) flowOf(Session.SignedOut)
+        else r.user().onEach { markSync(it.second, userPending) }.map { (doc, info) ->
+            // Documento inexistente só na cache: ainda não sabemos se existe no servidor.
+            if (doc == null && !info.fromServer) Session.Loading else Session.SignedIn(u, doc)
+        }.onStart { emit(Session.Loading) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, Session.Loading)
+
+    val userDoc: StateFlow<UserDoc?> = session.map { (it as? Session.SignedIn)?.doc }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val products: StateFlow<List<Product>> = repoFlow.flatMapLatest { r ->
+        r?.products()?.onEach { markSync(it.second, productsPending) }?.map { it.first } ?: flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val diets: StateFlow<List<Diet>> = repoFlow.flatMapLatest { r ->
+        r?.diets()?.onEach { markSync(it.second, dietsPending) }?.map { it.first } ?: flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val manualShopping: StateFlow<List<ManualShoppingItem>> = repoFlow.flatMapLatest { r ->
+        r?.shopping() ?: emptyFlow()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val catalog: StateFlow<FoodCatalog> = products.map { list -> FoodCatalog(list.associateBy { it.id }, genericById) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, FoodCatalog(emptyMap(), genericById))
+
+    /** Dieta ativa: a escolhida no perfil, senão a mais recente. */
+    val activeDiet: StateFlow<Diet?> = combine(userDoc, diets) { u, list ->
+        list.firstOrNull { it.id == u?.activeDietId } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        auth.addAuthStateListener(authListener)
+    }
+
+    override fun onCleared() {
+        auth.removeAuthStateListener(authListener)
+    }
+
+    // ---------------- Perfil e metas (02, 03) ----------------
+
+    /** Perfil preenchido no ecrã 02 e ainda não guardado (só é gravado com as metas no 03). */
+    var pendingProfile: Profile? = null
+
+    fun saveProfileAndGoal(profile: Profile, goal: Goal, targets: Targets) {
+        val r = repo ?: return
+        r.saveProfile(profile, firebaseUser.value?.email)
+        r.saveGoal(goal, targets)
+        pendingProfile = null
+    }
+
+    fun setCloudConsent(on: Boolean) = repo?.setCloudConsent(on)
+
+    // ---------------- Produto (06, 07, 08) ----------------
+
+    private val _draft = MutableStateFlow(ProductDraft())
+    val draft = _draft.asStateFlow()
+
+    fun startManual(stock: Stock) {
+        _draft.value = ProductDraft(stock = stock, source = Source.MANUAL)
+    }
+
+    fun startFromReading(values: Nutrients, source: Source, stock: Stock, perPortion: Boolean, millis: Long?, engine: String?,
+                         name: String = "", brand: String? = null, barcode: String? = null) {
+        _draft.value = ProductDraft(
+            name = name, brand = brand, barcode = barcode, values = values, source = source, stock = stock,
+            issues = NutrientValidator.issues(values), perPortionWarning = perPortion,
+            readMillis = millis, engine = engine,
+        )
+    }
+
+    fun startEdit(p: Product) {
+        _draft.value = ProductDraft(
+            editingId = p.id, name = p.name, brand = p.brand, barcode = p.barcode,
+            values = p.per100, source = p.source, stock = p.stock,
+        )
+    }
+
+    fun updateDraft(f: (ProductDraft) -> ProductDraft) { _draft.value = f(_draft.value) }
+
+    /** Grava o produto confirmado. Devolve o id. */
+    fun saveDraft(): String? {
+        val r = repo ?: return null
+        val d = _draft.value
+        val id = d.editingId ?: r.newProductId()
+        r.saveProduct(
+            Product(
+                id = id, name = d.name.trim(), brand = d.brand?.trim()?.ifBlank { null }, barcode = d.barcode,
+                per100 = d.values, source = d.source, stock = d.stock,
+            )
+        )
+        return id
+    }
+
+    fun setStock(id: String, stock: Stock) = repo?.setStock(id, stock)
+    fun deleteProduct(id: String) = repo?.deleteProduct(id)
+
+    // ---------------- Dietas (09) ----------------
+
+    fun createDiet(name: String): String? {
+        val r = repo ?: return null
+        val id = r.newDietId()
+        r.saveDiet(Diet.empty(id, name))
+        r.setActiveDiet(id)
+        return id
+    }
+
+    fun saveDiet(d: Diet) = repo?.saveDiet(d)
+    fun setActiveDiet(id: String) = repo?.setActiveDiet(id)
+
+    fun deleteDiet(id: String) {
+        repo?.deleteDiet(id)
+        if (userDoc.value?.activeDietId == id) repo?.setActiveDiet(null)
+    }
+
+    fun addItem(diet: Diet, mealIdx: Int, item: DietItem) = saveDiet(
+        diet.copy(meals = diet.meals.mapIndexed { i, m -> if (i == mealIdx) m.copy(items = m.items + item) else m })
+    )
+
+    fun updateItem(diet: Diet, mealIdx: Int, itemIdx: Int, item: DietItem?) = saveDiet(
+        diet.copy(meals = diet.meals.mapIndexed { i, m ->
+            if (i != mealIdx) m else m.copy(items = m.items.mapIndexedNotNull { j, it -> if (j == itemIdx) item else it })
+        })
+    )
+
+    // ---------------- Sugestões e comparação (11, 12) ----------------
+
+    private val _suggestionSession = MutableStateFlow<SuggestionSession?>(null)
+    val suggestionSession = _suggestionSession.asStateFlow()
+
+    /** Começa (ou continua) uma sessão de sugestões para a dieta indicada. */
+    fun openSuggestions(diet: Diet) {
+        val s = _suggestionSession.value
+        // Recomeça se for outro dia, ou se o dia mudou entretanto e ainda não havia alterações aplicadas.
+        val changedMeanwhile = s != null && !s.hasChanges && (s.original.meals != diet.meals || s.original.name != diet.name)
+        if (s == null || s.original.id != diet.id || changedMeanwhile) _suggestionSession.value = SuggestionSession(diet, diet)
+    }
+
+    fun suggestions(): List<Suggestion> {
+        val s = _suggestionSession.value ?: return emptyList()
+        val targets = userDoc.value?.targets ?: return emptyList()
+        return SuggestionEngine(catalog.value, targets).suggest(s.working, s.ignored)
+    }
+
+    fun apply(sg: Suggestion) {
+        val s = _suggestionSession.value ?: return
+        _suggestionSession.value = s.copy(working = sg.result, changes = s.changes + sg.changeText)
+    }
+
+    fun ignore(sg: Suggestion) {
+        val s = _suggestionSession.value ?: return
+        _suggestionSession.value = s.copy(ignored = s.ignored + sg.key)
+    }
+
+    fun undoSuggestions() {
+        val s = _suggestionSession.value ?: return
+        _suggestionSession.value = SuggestionSession(s.original, s.original)
+    }
+
+    /** Guarda a versão com sugestões. A sessão passa a ter essa versão como original (sem alterações pendentes). */
+    fun saveSuggestionResult() {
+        val s = _suggestionSession.value ?: return
+        saveDiet(s.working)
+        setActiveDiet(s.working.id)
+        _suggestionSession.value = SuggestionSession(s.working, s.working)
+    }
+
+    fun closeSuggestions() { _suggestionSession.value = null }
+
+    // ---------------- Lista de compras (13) ----------------
+
+    fun addShoppingItem(name: String) = repo?.addShoppingItem(name)
+    fun setShoppingChecked(id: String, checked: Boolean) = repo?.setShoppingChecked(id, checked)
+    fun deleteShoppingItem(id: String) = repo?.deleteShoppingItem(id)
+
+    // ---------------- Sessão ----------------
+
+    fun signOut() {
+        _suggestionSession.value = null
+        pendingProfile = null
+        auth.signOut()
+    }
+}
