@@ -4,25 +4,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
+import androidx.activity.viewModels
+import pt.umaia.nutridespensa.ui.AppViewModel
+import pt.umaia.nutridespensa.ui.NutriApp
 import pt.umaia.nutridespensa.ui.theme.NutriDespensaTheme
-import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.Box
 
 class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             NutriDespensaTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Box(Modifier.padding(innerPadding)) {
-                        LoginScreen()
-                    }
-                }
+                NutriApp(vm)
             }
         }
     }
 }
+
