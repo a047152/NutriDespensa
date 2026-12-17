@@ -1,5 +1,15 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.layout.Box
+import pt.umaia.nutridespensa.ui.Field
+import pt.umaia.nutridespensa.ui.LinkButton
+import pt.umaia.nutridespensa.ui.Pill
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.SoftTag
+import pt.umaia.nutridespensa.ui.WarnBox
+import pt.umaia.nutridespensa.ui.WarnText
+import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,98 +92,86 @@ fun ConfirmScreen(
     Column(Modifier.fillMaxSize()) {
         AppTopBar(if (draft.editingId != null) "Editar produto" else "Confirmar valores", onBack = onBack)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Tag("${draft.source.label} · por 100 g")
-                if (draft.readMillis != null) Text(
-                    "${draft.engine ?: ""} · ${draft.readMillis} ms",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
             if (pending.isNotEmpty()) {
-                Surface(color = StatusColors.warningBg, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "${pending.size} ${if (pending.size == 1) "campo por confirmar" else "campos por confirmar"}. " +
-                            (if (draft.source == Source.LABEL) "A foto pode estar desfocada ou com reflexos. Corrige à mão ou repete a foto."
-                            else "Corrige à mão ou confirma os valores."),
-                        color = StatusColors.warning, modifier = Modifier.padding(12.dp),
+                WarnBox {
+                    WarnText(
+                        "${pending.size} ${if (pending.size == 1) "campo por confirmar." else "campos por confirmar."}",
+                        if (draft.source == Source.LABEL) "A foto parece desfocada ou com reflexos. Corrige à mão ou repete a foto."
+                        else "Corrige à mão ou confirma os valores.",
+                    )
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SoftTag("${draft.source.label} · por 100 g")
+                    if (draft.readMillis != null) Text(
+                        "${draft.engine ?: ""} · ${draft.readMillis} ms",
+                        style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
                     )
                 }
             }
             if (draft.perPortionWarning) {
-                Surface(color = StatusColors.warningBg, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("O rótulo parece ter só valores por porção. A app guarda tudo por 100 g.", color = StatusColors.warning)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = portion, onValueChange = { portion = it }, label = { Text("Porção (g)") }, singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.width(140.dp),
+                WarnBox {
+                    Text("O rótulo parece ter só valores por porção. A app guarda tudo por 100 g.",
+                        color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Field("Porção (g)", portion, { portion = it }, keyboardType = KeyboardType.Decimal, modifier = Modifier.width(110.dp))
+                        SecondaryButton(
+                            "Converter para 100 g",
+                            enabled = (parseNum(portion) ?: 0.0) > 0,
+                            onClick = {
+                                val f = 100.0 / parseNum(portion)!!
+                                Nutrient.entries.forEach { n -> draft.values[n]?.let { setValue(n, fmtInput(it * f)) } }
+                                onChange { it.copy(perPortionWarning = false) }
+                            },
+                        )
+                    }
+                }
+            }
+
+            Field("Nome", draft.name, { v -> onChange { it.copy(name = v) } },
+                error = if (draft.name.isBlank()) "Falta o nome" else null)
+            Field("Marca (opcional)", draft.brand ?: "", { v -> onChange { it.copy(brand = v) } })
+
+            // Grelha de 2 colunas, como no desenho.
+            Nutrient.entries.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { n ->
+                        val issue = draft.issues[n]?.takeIf { n !in draft.confirmed }
+                        val optional = n !in NutrientValidator.required
+                        Column(Modifier.weight(1f)) {
+                            Field(
+                                label = n.label + if (optional) " (opc.)" else "",
+                                value = texts[n] ?: "",
+                                onValueChange = { setValue(n, it) },
+                                suffix = n.unit,
+                                keyboardType = KeyboardType.Decimal,
+                                warning = issue?.label,
                             )
-                            OutlinedButton(
-                                enabled = (parseNum(portion) ?: 0.0) > 0,
-                                onClick = {
-                                    val f = 100.0 / parseNum(portion)!!
-                                    Nutrient.entries.forEach { n -> draft.values[n]?.let { setValue(n, fmtInput(it * f)) } }
-                                    onChange { it.copy(perPortionWarning = false) }
-                                },
-                            ) { Text("Converter para 100 g") }
+                            if (issue == FieldIssue.SUSPICIOUS) LinkButton("Está certo", { onChange { it.copy(confirmed = it.confirmed + n) } })
                         }
                     }
+                    if (pair.size == 1) Box(Modifier.weight(1f))
                 }
             }
 
-            OutlinedTextField(
-                value = draft.name, onValueChange = { v -> onChange { it.copy(name = v) } },
-                label = { Text("Nome") }, singleLine = true, isError = draft.name.isBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = draft.brand ?: "", onValueChange = { v -> onChange { it.copy(brand = v) } },
-                label = { Text("Marca (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
-
-            Nutrient.entries.forEach { n ->
-                val issue = draft.issues[n]?.takeIf { n !in draft.confirmed }
-                val optional = n !in NutrientValidator.required
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = texts[n] ?: "",
-                        onValueChange = { setValue(n, it) },
-                        label = { Text(n.label + if (optional) " (opcional)" else "") },
-                        suffix = { Text(n.unit) },
-                        singleLine = true,
-                        supportingText = issue?.let { { Text(it.label, color = StatusColors.warning) } },
-                        colors = if (issue != null) OutlinedTextFieldDefaults.colors(
-                            unfocusedBorderColor = StatusColors.warning, focusedBorderColor = StatusColors.warning,
-                        ) else OutlinedTextFieldDefaults.colors(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (issue == FieldIssue.SUSPICIOUS) {
-                        TextButton(onClick = { onChange { it.copy(confirmed = it.confirmed + n) } }) { Text("Está certo") }
-                    }
-                }
-            }
-
-            Text("Na despensa", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = draft.stock == Stock.HAVE, onClick = { onChange { it.copy(stock = Stock.HAVE) } }, label = { Text("Já tenho") })
-                FilterChip(selected = draft.stock == Stock.TO_BUY, onClick = { onChange { it.copy(stock = Stock.TO_BUY) } }, label = { Text("Por comprar") })
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
+                Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
             }
 
             if (draft.source == Source.LABEL && (pending.isNotEmpty() || draft.editingId == null)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRetakePhoto) { Text("Repetir foto") }
+                    SecondaryButton("Repetir foto", onRetakePhoto, Modifier.weight(1f))
                     // Decisão 6: o botão só aparece com rede e com o consentimento ligado nas Definições.
                     if (online && cloudConsent && pending.isNotEmpty()) {
-                        OutlinedButton(onClick = { cloudDialog = true }) { Text("Tentar na nuvem") }
+                        SecondaryButton("Tentar na nuvem", { cloudDialog = true }, Modifier.weight(1f))
                     }
                 }
             }
-            cloudMessage?.let { Text(it, color = StatusColors.warning, style = MaterialTheme.typography.bodySmall) }
+            cloudMessage?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }
         }
 
         val label = when {
@@ -183,7 +181,7 @@ fun ConfirmScreen(
             draft.editingId != null -> "Guardar alterações"
             else -> "Guardar na despensa"
         }
-        Button(onClick = onSave, enabled = canSave, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text(label) }
+        PrimaryButton(label, onSave, Modifier.fillMaxWidth().padding(16.dp), enabled = canSave)
     }
 
     if (cloudDialog) AlertDialog(

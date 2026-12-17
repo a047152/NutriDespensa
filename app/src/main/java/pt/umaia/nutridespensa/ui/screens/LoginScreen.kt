@@ -3,21 +3,14 @@ package pt.umaia.nutridespensa.ui.screens
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -47,6 +39,13 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.launch
 import pt.umaia.nutridespensa.R
+import pt.umaia.nutridespensa.ui.Field
+import pt.umaia.nutridespensa.ui.LinkButton
+import pt.umaia.nutridespensa.ui.NeutralButton
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.WarnBox
+import pt.umaia.nutridespensa.ui.theme.Nd
 
 /**
  * 01 Entrar / Registar — Firebase Authentication com e-mail/palavra-passe ou conta Google
@@ -133,39 +132,28 @@ fun LoginScreen(online: Boolean) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
     ) {
-        Text("NutriDespensa", style = MaterialTheme.typography.headlineMedium)
-        Text("A tua despensa, as tuas metas", style = MaterialTheme.typography.bodyMedium)
-        OutlinedTextField(
-            value = email, onValueChange = { email = it; emailError = null },
-            label = { Text("E-mail") }, singleLine = true,
-            isError = emailError != null, supportingText = emailError?.let { { Text(it) } },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = password, onValueChange = { password = it; passwordError = null },
-            label = { Text("Palavra-passe") }, singleLine = true,
-            isError = passwordError != null, supportingText = passwordError?.let { { Text(it) } },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(onClick = { withEmail(false) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
-        OutlinedButton(onClick = { withEmail(true) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) { Text("Criar conta") }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            HorizontalDivider(Modifier.weight(1f))
-            Text("  ou  ", style = MaterialTheme.typography.bodySmall)
-            HorizontalDivider(Modifier.weight(1f))
+        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("NutriDespensa", style = MaterialTheme.typography.headlineMedium)
+            Text("A tua despensa, as tuas metas", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
         }
-        OutlinedButton(onClick = { withGoogle() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-            Text("Continuar com Google")
-        }
-        TextButton(onClick = { resetPassword() }, enabled = !loading) { Text("Esqueci-me da palavra-passe") }
-        if (loading) CircularProgressIndicator()
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Field(
+            label = "E-mail", value = email, onValueChange = { email = it; emailError = null },
+            placeholder = "ana@exemplo.pt", keyboardType = KeyboardType.Email, error = emailError,
+        )
+        Field(
+            label = "Palavra-passe", value = password, onValueChange = { password = it; passwordError = null },
+            password = true, error = passwordError,
+        )
+        PrimaryButton("Entrar", onClick = { withEmail(false) }, enabled = !loading, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        SecondaryButton("Criar conta", onClick = { withEmail(true) }, enabled = !loading, modifier = Modifier.fillMaxWidth())
+        Text("ou", style = MaterialTheme.typography.bodySmall, color = Nd.Muted, modifier = Modifier.align(Alignment.CenterHorizontally))
+        NeutralButton("Continuar com Google", onClick = { withGoogle() }, enabled = !loading, modifier = Modifier.fillMaxWidth())
+        LinkButton("Esqueci-me da palavra-passe", onClick = { resetPassword() }, enabled = !loading,
+            modifier = Modifier.align(Alignment.CenterHorizontally))
+        if (loading) CircularProgressIndicator(color = Nd.Green, modifier = Modifier.align(Alignment.CenterHorizontally))
+        message?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }
     }
 }

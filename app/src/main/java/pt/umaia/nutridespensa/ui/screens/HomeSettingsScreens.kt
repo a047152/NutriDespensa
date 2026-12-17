@@ -9,18 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,9 +21,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import pt.umaia.nutridespensa.data.Diet
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Targets
@@ -40,8 +39,15 @@ import pt.umaia.nutridespensa.domain.NutrientCheck
 import pt.umaia.nutridespensa.domain.Status
 import pt.umaia.nutridespensa.ui.AppTopBar
 import pt.umaia.nutridespensa.ui.Disclaimer
-import pt.umaia.nutridespensa.ui.ProgressRow
-import pt.umaia.nutridespensa.ui.StatusColors
+import pt.umaia.nutridespensa.ui.Divider
+import pt.umaia.nutridespensa.ui.InfoBox
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.SectionLabel
+import pt.umaia.nutridespensa.ui.ThinBar
+import pt.umaia.nutridespensa.ui.TopAction
+import pt.umaia.nutridespensa.ui.WarnBox
+import pt.umaia.nutridespensa.ui.theme.Nd
 import pt.umaia.nutridespensa.ui.fmt
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -70,57 +76,81 @@ fun HomeScreen(
     onBarcode: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Hoje") {
-            IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Definições") }
-        }
+        AppTopBar("Hoje") { TopAction("Definições", onSettings) }
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (diet == null || diet.isEmpty) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Ainda não montaste nenhum dia.", style = MaterialTheme.typography.titleMedium)
-                        Text("Monta um dia com produtos da tua despensa e alimentos genéricos para veres como fica face às metas.",
-                            style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = onBuildDay) { Text("Montar dia") }
-                    }
+                InfoBox {
+                    Text("Ainda não montaste nenhum dia.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                    Text("Monta um dia com produtos da tua despensa e alimentos genéricos para veres como fica face às metas.",
+                        style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    PrimaryButton("Montar dia", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
                 }
             } else {
                 val totals = catalog.totals(diet)
                 val checks = Analyzer.analyze(totals, targets)
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Dieta: ${diet.name}", style = MaterialTheme.typography.titleMedium)
-                        ProgressRow("Energia", totals[Nutrient.KCAL], targets.kcal, "kcal", null)
-                        Text(
-                            "P ${fmt(totals[Nutrient.PROTEIN], 0)}/${fmt(targets.protein, 0)} g · " +
-                                "H ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
-                                "G ${fmt(totals[Nutrient.FAT], 0)}/${fmt(targets.fat, 0)} g",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                InfoBox {
+                    Text("Dieta: ${diet.name}", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Nd.Ink)) {
+                                append(fmt(totals[Nutrient.KCAL], 0))
+                            }
+                            withStyle(SpanStyle(color = Nd.Label, fontWeight = FontWeight.SemiBold)) {
+                                append(" / ${fmt(targets.kcal, 0)} kcal")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    ThinBar((totals[Nutrient.KCAL] / targets.kcal).toFloat(), Nd.Green)
+                    Text(
+                        "P ${fmt(totals[Nutrient.PROTEIN], 0)}/${fmt(targets.protein, 0)} g · " +
+                            "H ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
+                            "G ${fmt(totals[Nutrient.FAT], 0)}/${fmt(targets.fat, 0)} g",
+                        style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
+                    )
                 }
                 val alerts = checks.filter { it.status != Status.OK && it.nutrient != Nutrient.KCAL }
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (alerts.isEmpty()) {
-                            Text("Este dia cumpre as tuas metas.", color = StatusColors.ok, fontWeight = FontWeight.SemiBold)
-                        } else {
-                            Text("${alerts.size} ${if (alerts.size == 1) "alerta" else "alertas"}", fontWeight = FontWeight.SemiBold)
-                            alerts.forEach { Text(alertText(it), color = StatusColors.of(it.status)) }
-                            Button(onClick = { onSuggestions(diet) }) { Text("Ver sugestões") }
-                        }
+                if (alerts.isEmpty()) {
+                    InfoBox { Text("Este dia cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold) }
+                } else {
+                    WarnBox {
+                        Text("${alerts.size} ${if (alerts.size == 1) "alerta" else "alertas"}",
+                            fontWeight = FontWeight.Bold, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall)
+                        alerts.forEach { Text(alertText(it), color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
                     }
+                    SecondaryButton("Ver sugestões", { onSuggestions(diet) }, Modifier.fillMaxWidth())
                 }
             }
-            Text("Adicionar produto", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onReadLabel, modifier = Modifier.weight(1f)) { Text("Ler rótulo") }
-                OutlinedButton(onClick = onBarcode, modifier = Modifier.weight(1f)) { Text("Código de barras") }
+            SectionLabel("Adicionar produto", Modifier.padding(top = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Ler rótulo", onReadLabel, Modifier.weight(1f).heightIn(min = 54.dp))
+                SecondaryButton("Código de barras", onBarcode, Modifier.weight(1f).heightIn(min = 54.dp))
             }
-            Disclaimer()
+            Disclaimer(Modifier.padding(top = 8.dp))
         }
+    }
+}
+
+/** Linha de definições: título e texto secundário, com linha por baixo. */
+@Composable
+private fun SettingRow(title: String, subtitle: String? = null, trailing: String? = null, onClick: (() -> Unit)? = null) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            }
+            if (trailing != null) Text(trailing, color = Nd.Muted)
+        }
+        Divider()
     }
 }
 
@@ -142,51 +172,46 @@ fun SettingsScreen(
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Definições", onBack = onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            ListItem(headlineContent = { Text("Conta") }, supportingContent = { Text(email ?: "(sem e-mail)") })
-            HorizontalDivider()
-            ListItem(
-                headlineContent = { Text("Perfil e metas") },
-                trailingContent = { Text("›") },
-                modifier = Modifier.clickable(onClick = onEditProfile),
-            )
-            HorizontalDivider()
-            ListItem(
-                headlineContent = { Text("Leitura com modelo na nuvem") },
-                supportingContent = {
-                    Text(
-                        (if (cloudConsent) "Ligado. " else "Desligado. ") +
-                            "Se ligares, as fotos de rótulos difíceis são enviadas a um serviço externo. Pedimos sempre antes de cada envio."
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SettingRow("Conta", email ?: "(sem e-mail)")
+            SettingRow("Perfil e metas", trailing = "›", onClick = onEditProfile)
+            InfoBox(Modifier.padding(vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Leitura com modelo na nuvem", style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold, color = Nd.Ink, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = cloudConsent,
+                        onCheckedChange = { on -> if (on) confirmCloud = true else onCloudConsent(false) },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = Nd.Green,
+                            uncheckedTrackColor = Nd.Border, uncheckedThumbColor = Color.White, uncheckedBorderColor = Nd.Border,
+                        ),
                     )
-                },
-                trailingContent = {
-                    Switch(checked = cloudConsent, onCheckedChange = { on -> if (on) confirmCloud = true else onCloudConsent(false) })
-                },
-            )
-            HorizontalDivider()
-            ListItem(
-                headlineContent = { Text("Sincronização") },
-                supportingContent = {
-                    Text(
-                        when {
-                            pendingWrites > 0 -> "$pendingWrites ${if (pendingWrites == 1) "alteração por sincronizar" else "alterações por sincronizar"}"
-                            lastSync != null -> "Última: ${formatSync(lastSync)}"
-                            else -> "A aguardar o servidor"
-                        }
-                    )
+                }
+                Text(
+                    (if (cloudConsent) "Ligado. " else "Desligado. ") +
+                        "Se ligares, as fotos de rótulos difíceis são enviadas a um serviço externo. Pedimos sempre antes de cada envio.",
+                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
+                )
+            }
+            SettingRow(
+                "Sincronização",
+                when {
+                    pendingWrites > 0 -> "$pendingWrites ${if (pendingWrites == 1) "alteração por sincronizar" else "alterações por sincronizar"}"
+                    lastSync != null -> "Última: ${formatSync(lastSync)}"
+                    else -> "A aguardar o servidor"
                 },
             )
-            HorizontalDivider()
-            ListItem(
-                headlineContent = { Text("Sobre e limites da app") },
-                supportingContent = { Text("Não é aconselhamento clínico") },
-                modifier = Modifier.clickable { showAbout = true },
-            )
+            SettingRow("Sobre e limites da app", "Não é aconselhamento clínico", onClick = { showAbout = true })
         }
-        OutlinedButton(
+        SecondaryButton(
+            "Terminar sessão",
             onClick = { if (pendingWrites > 0) confirmSignOut = true else onSignOut() },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-        ) { Text("Terminar sessão") }
+        )
     }
 
     if (confirmCloud) AlertDialog(

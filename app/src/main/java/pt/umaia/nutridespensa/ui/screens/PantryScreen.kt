@@ -1,5 +1,14 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import pt.umaia.nutridespensa.ui.Divider
+import pt.umaia.nutridespensa.ui.Field
+import pt.umaia.nutridespensa.ui.Pill
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,22 +76,20 @@ fun PantryScreen(
         Column(Modifier.fillMaxSize()) {
             AppTopBar("Despensa")
             if (products.isEmpty()) {
-                EmptyState("A despensa está vazia. Lê o primeiro rótulo.") { Button(onClick = onAdd) { Text("Adicionar produto") } }
+                EmptyState("A despensa está vazia. Lê o primeiro rótulo.") { PrimaryButton("+ Adicionar produto", onAdd) }
                 return@Column
             }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("Pesquisar") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            Field(
+                null, query, { query = it }, placeholder = "Pesquisar produto",
+                leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) },
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
             )
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("Todos ${products.size}") })
-                FilterChip(selected = filter == Stock.HAVE, onClick = { filter = Stock.HAVE },
-                    label = { Text("Tenho ${products.count { it.stock == Stock.HAVE }}") })
-                FilterChip(selected = filter == Stock.TO_BUY, onClick = { filter = Stock.TO_BUY },
-                    label = { Text("Por comprar ${products.count { it.stock == Stock.TO_BUY }}") })
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill("Todos ${products.size}", filter == null) { filter = null }
+                Pill("Tenho ${products.count { it.stock == Stock.HAVE }}", filter == Stock.HAVE) { filter = Stock.HAVE }
+                Pill("Por comprar ${products.count { it.stock == Stock.TO_BUY }}", filter == Stock.TO_BUY) { filter = Stock.TO_BUY }
             }
-            LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
                 items(filtered, key = { it.id }) { p ->
                     val state = rememberSwipeToDismissBoxState()
                     SwipeToDismissBox(
@@ -91,34 +98,40 @@ fun PantryScreen(
                         onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) onDelete(p) },
                         backgroundContent = {
                             Box(
-                                Modifier.fillMaxSize().background(StatusColors.excess).padding(horizontal = 20.dp),
+                                Modifier.fillMaxSize().background(Nd.Orange).padding(horizontal = 20.dp),
                                 contentAlignment = Alignment.CenterEnd,
-                            ) { Text("Apagar", color = MaterialTheme.colorScheme.onError) }
+                            ) { Text("Apagar", color = Color.White, fontWeight = FontWeight.SemiBold) }
                         },
                     ) {
-                        ListItem(
-                            headlineContent = { Text(p.name + (p.brand?.let { " · $it" } ?: "")) },
-                            supportingContent = {
+                        Row(
+                            Modifier.fillMaxWidth().background(Color.White).clickable { onEdit(p) }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name + (p.brand?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold, color = Nd.Ink)
                                 Text(
                                     productSubtitle(p) + if (p.pendingSync) " · por sincronizar" else "",
-                                    color = if (p.pendingSync) StatusColors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (p.pendingSync) Nd.Orange else Nd.Muted,
                                 )
-                            },
-                            trailingContent = { Box(Modifier.clickable { onToggleStock(p) }) { StockTag(p.stock) } },
-                            modifier = Modifier.clickable { onEdit(p) },
-                        )
+                            }
+                            Box(Modifier.clickable { onToggleStock(p) }) { StockTag(p.stock) }
+                        }
                     }
-                    HorizontalDivider()
+                    Divider()
                 }
                 if (filtered.isEmpty()) item {
-                    Text("Nada encontrado.", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Nada encontrado.", modifier = Modifier.padding(vertical = 16.dp), color = Nd.Muted)
                 }
             }
         }
         if (products.isNotEmpty()) ExtendedFloatingActionButton(
             onClick = onAdd,
+            containerColor = Nd.Green, contentColor = Color.White,
+            shape = RoundedCornerShape(50),
             icon = { Icon(Icons.Filled.Add, null) },
-            text = { Text("Adicionar") },
+            text = { Text("Adicionar", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
     }

@@ -1,5 +1,18 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import pt.umaia.nutridespensa.ui.Divider
+import pt.umaia.nutridespensa.ui.InfoBox
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.theme.Nd
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -76,67 +89,80 @@ fun ShoppingScreen(
     var adding by remember { mutableStateOf(false) }
     val pendingCount = lines.size + manual.count { !it.checked }
 
+    @Composable
+    fun Line(checked: Boolean, onCheck: ((Boolean) -> Unit)?, title: String, subtitle: String, trailing: @Composable () -> Unit = {}) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().then(if (onCheck != null) Modifier.clickable { onCheck(!checked) } else Modifier)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = checked, onCheckedChange = onCheck,
+                    colors = CheckboxDefaults.colors(checkedColor = Nd.Green, uncheckedColor = Nd.Label),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                        color = if (checked) Nd.Muted else Nd.Ink,
+                        textDecoration = if (checked) TextDecoration.LineThrough else null,
+                    )
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                }
+                trailing()
+            }
+            Divider()
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Lista de compras")
-        Text(
-            "Das ${diets.size} ${if (diets.size == 1) "dieta guardada" else "dietas guardadas"} · $pendingCount ${if (pendingCount == 1) "item" else "itens"}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+            item {
+                Text(
+                    "Das ${diets.size} ${if (diets.size == 1) "dieta guardada" else "dietas guardadas"} · $pendingCount ${if (pendingCount == 1) "item" else "itens"}",
+                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
+                )
+            }
             if (lines.isEmpty() && manual.isEmpty() && boughtNow.isEmpty()) item {
-                Text("Não falta nada. Tens tudo em casa para esta dieta.", modifier = Modifier.padding(16.dp))
+                Text("Não falta nada. Tens tudo em casa para esta dieta.", color = Nd.Text, modifier = Modifier.padding(vertical = 16.dp))
             }
             items(lines, key = { "p" + it.product.id }) { l ->
-                ListItem(
-                    leadingContent = {
-                        Checkbox(checked = false, onCheckedChange = { boughtNow = boughtNow + l; onBought(l.product) })
-                    },
-                    headlineContent = { Text(l.product.name) },
-                    supportingContent = { Text("${fmt(l.grams, 0)} g" + if (l.diets > 1) " (${l.diets} dias)" else "") },
-                )
-                HorizontalDivider()
+                Line(false, { boughtNow = boughtNow + l; onBought(l.product) }, l.product.name,
+                    "${fmt(l.grams, 0)} g" + if (l.diets > 1) " (${l.diets} dias)" else "")
             }
             items(boughtNow.filter { b -> lines.none { it.product.id == b.product.id } }, key = { "b" + it.product.id }) { l ->
-                ListItem(
-                    leadingContent = { Checkbox(checked = true, onCheckedChange = null) },
-                    headlineContent = { Text(l.product.name, textDecoration = TextDecoration.LineThrough) },
-                    supportingContent = { Text("Passou a «Tenho» na despensa") },
-                )
-                HorizontalDivider()
+                Line(true, null, l.product.name, "Passou a «Tenho» na despensa")
             }
             items(manual, key = { "m" + it.id }) { m ->
-                ListItem(
-                    leadingContent = { Checkbox(checked = m.checked, onCheckedChange = { onCheckManual(m, it) }) },
-                    headlineContent = { Text(m.name, textDecoration = if (m.checked) TextDecoration.LineThrough else null) },
-                    supportingContent = { Text("Item à mão") },
-                    trailingContent = { IconButton(onClick = { onDeleteManual(m) }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}") } },
-                    modifier = Modifier.clickable { onCheckManual(m, !m.checked) },
-                )
-                HorizontalDivider()
+                Line(m.checked, { onCheckManual(m, it) }, m.name, "Item à mão") {
+                    IconButton(onClick = { onDeleteManual(m) }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}", tint = Nd.Muted) }
+                }
             }
             item {
-                TextButton(onClick = { adding = true }, modifier = Modifier.padding(8.dp)) { Text("+ Item à mão") }
-                Text(
-                    "Ao marcar como comprado, o produto passa a «Tenho» na despensa.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                SecondaryButton("+ Item à mão", { adding = true }, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
         }
-        Button(
-            enabled = pendingCount > 0,
-            onClick = {
-                val text = buildString {
-                    appendLine("Lista de compras (NutriDespensa)")
-                    lines.forEach { appendLine("☐ ${it.product.name} — ${fmt(it.grams, 0)} g") }
-                    manual.filter { !it.checked }.forEach { appendLine("☐ ${it.name}") }
-                }
-                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
-                context.startActivity(Intent.createChooser(send, "Partilhar lista"))
-            },
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-        ) { Text("Partilhar lista") }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            InfoBox {
+                Text("Ao marcar como comprado, o produto passa a «Tenho» na despensa.",
+                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            }
+            PrimaryButton(
+                "Partilhar lista",
+                enabled = pendingCount > 0,
+                onClick = {
+                    val text = buildString {
+                        appendLine("Lista de compras (NutriDespensa)")
+                        lines.forEach { appendLine("☐ ${it.product.name} — ${fmt(it.grams, 0)} g") }
+                        manual.filter { !it.checked }.forEach { appendLine("☐ ${it.name}") }
+                    }
+                    val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
+                    context.startActivity(Intent.createChooser(send, "Partilhar lista"))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     if (adding) NameDialog("Item à mão", "", onDismiss = { adding = false }) { adding = false; onAddManual(it) }

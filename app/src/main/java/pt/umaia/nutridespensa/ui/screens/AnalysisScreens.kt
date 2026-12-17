@@ -1,5 +1,13 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import pt.umaia.nutridespensa.ui.Divider
+import pt.umaia.nutridespensa.ui.InfoBox
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,14 +70,17 @@ fun AnalysisScreen(
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Análise do dia", onBack = onBack)
         if (diet.isEmpty) {
-            EmptyState("O dia está vazio. Adiciona alimentos antes de analisar.") { Button(onClick = onBack) { Text("Voltar ao dia") } }
+            EmptyState("O dia está vazio. Adiciona alimentos antes de analisar.") { PrimaryButton("Voltar ao dia", onBack) }
             return@Column
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Text(diet.name, style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text(diet.name, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
             checks.forEach { c ->
                 val gapAbs = kotlin.math.abs(c.gap)
-                val statusText = when (c.status) {
+                val statusText = if (c.nutrient == Nutrient.KCAL) {
+                    val d = c.value - c.target
+                    (if (d < 0) "−" else "+") + fmt(kotlin.math.abs(d), 0)
+                } else when (c.status) {
                     Status.MISSING -> "Falta ${fmtUnit(gapAbs, c.nutrient.unit)}"
                     Status.EXCESS -> "Excede ${fmtUnit(gapAbs, c.nutrient.unit)}"
                     Status.OK -> "OK"
@@ -78,31 +89,35 @@ fun AnalysisScreen(
                     ProgressRow(
                         label = c.nutrient.label + when (c.nutrient) { Nutrient.FIBER -> " (mín.)"; Nutrient.SALT -> " (máx.)"; else -> "" },
                         value = c.value, target = c.target, unit = c.nutrient.unit, status = c.status, statusText = statusText,
+                        // Energia: barra neutra e diferença em texto (−450), como no desenho.
+                        barColor = if (c.nutrient == Nutrient.KCAL) Nd.Neutral else null,
+                        statusColor = if (c.nutrient == Nutrient.KCAL) Nd.Ink else null,
                     )
                     if (expanded == c.nutrient) {
                         val top = Analyzer.contributors(diet, catalog, c.nutrient)
-                        Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
-                            Text("Quem mais contribui:", style = MaterialTheme.typography.labelMedium)
-                            if (top.isEmpty()) Text("Nenhum alimento.", style = MaterialTheme.typography.bodySmall)
+                        InfoBox(Modifier.padding(bottom = 8.dp)) {
+                            Text("Quem mais contribui:", style = MaterialTheme.typography.labelMedium, color = Nd.Label)
+                            if (top.isEmpty()) Text("Nenhum alimento.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                             top.forEach { (item, v) ->
                                 Text("• ${item.name} (${fmt(item.grams, 0)} g): ${fmtUnit(v, c.nutrient.unit)} ${c.nutrient.unit}",
-                                    style = MaterialTheme.typography.bodySmall)
+                                    style = MaterialTheme.typography.bodySmall, color = Nd.Text)
                             }
                         }
                     }
                 }
             }
             Text("Toca num nutriente para ver que alimentos mais contribuem.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
-            Disclaimer()
+                color = Nd.Muted, modifier = Modifier.padding(top = 12.dp))
         }
-        if (problems == 0) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Este dia cumpre as tuas metas.", color = StatusColors.ok, fontWeight = FontWeight.SemiBold)
-                Button(onClick = onCompare, modifier = Modifier.fillMaxWidth()) { Text("Guardar dieta") }
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Disclaimer()
+            if (problems == 0) {
+                Text("Este dia cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
+                PrimaryButton("Guardar dieta", onCompare, Modifier.fillMaxWidth())
+            } else {
+                val n = problems.coerceAtMost(3)
+                PrimaryButton("Ver ${if (n == 1) "sugestão" else "$n sugestões"}", onSuggestions, Modifier.fillMaxWidth())
             }
-        } else {
-            Button(onClick = onSuggestions, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("Ver sugestões") }
         }
     }
 }
@@ -124,46 +139,40 @@ fun SuggestionsScreen(
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Sugestões", onBack = onBack)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val alerts = checks.filter { it.status != Status.OK && it.nutrient != Nutrient.KCAL }
             if (alerts.isNotEmpty()) Text(alerts.joinToString(" · ") { alertText(it) }, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = Nd.Muted)
             if (session.hasChanges) Text("${session.changes.size} ${if (session.changes.size == 1) "alteração aplicada" else "alterações aplicadas"} (ainda não guardadas).",
-                color = StatusColors.ok, style = MaterialTheme.typography.bodySmall)
+                color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall)
 
             if (suggestions.isEmpty()) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (checks.all { it.status == Status.OK }) Text("Este dia cumpre as tuas metas.", color = StatusColors.ok)
-                        else {
-                            Text("Não encontrei alternativa na despensa.")
-                            Text("Procura na tabela INSA ao montar o dia, ou lê o rótulo de um produto novo.", style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = onOpenDay) { Text("Procurar na tabela INSA") }
-                        }
+                InfoBox {
+                    if (checks.all { it.status == Status.OK }) Text("Este dia cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
+                    else {
+                        Text("Não encontrei alternativa na despensa.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                        Text("Procura na tabela INSA ao montar o dia, ou lê o rótulo de um produto novo.",
+                            style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                        SecondaryButton("Procurar na tabela INSA", onOpenDay, Modifier.fillMaxWidth())
                     }
                 }
             }
             suggestions.forEach { s ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Tag(
-                            s.type.label,
-                            when (s.type) { SuggestionType.ADD -> StatusColors.ok; SuggestionType.REPLACE -> MaterialTheme.colorScheme.primary; SuggestionType.REMOVE -> StatusColors.excess },
-                        )
-                        Text(s.title, style = MaterialTheme.typography.titleMedium)
-                        Text("${s.originLabel} · ${s.effect}", style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onApply(s) }) { Text("Aplicar") }
-                            TextButton(onClick = { onIgnore(s) }) { Text("Ignorar") }
-                        }
+                InfoBox {
+                    Tag(s.type.label)
+                    Text(s.title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink, fontWeight = FontWeight.Bold)
+                    Text("${s.originLabel} · ${s.effect}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        PrimaryButton("Aplicar", { onApply(s) }, Modifier.weight(1f))
+                        SecondaryButton("Ignorar", { onIgnore(s) }, Modifier.weight(1f).background(Color.White, RoundedCornerShape(50)))
                     }
                 }
             }
+            SecondaryButton("Comparar antes / depois", onCompare, Modifier.fillMaxWidth())
             Disclaimer()
         }
-        Button(onClick = onCompare, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text("Comparar antes / depois") }
     }
 }
 
@@ -189,38 +198,36 @@ fun CompareScreen(
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Antes / depois", onBack = onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(session.working.name, style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(session.working.name, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text("", Modifier.weight(1.2f))
-                if (showBefore) Text("Antes", Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge)
-                Text(if (showBefore) "Depois" else "Atual", Modifier.weight(1f), textAlign = TextAlign.End, style = MaterialTheme.typography.labelLarge)
+                if (showBefore) Text("Antes", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
+                Text(if (showBefore) "Depois" else "Atual", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
             }
-            HorizontalDivider()
             rows.forEach { n ->
                 val a = afterChecks[n]
                 val improved = a != null && a.status == Status.OK && beforeChecks[n]?.status != Status.OK
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(n.label, Modifier.weight(1.2f))
-                    if (showBefore) Text("${fmtUnit(before[n], n.unit)} ${n.unit}", Modifier.weight(1f), textAlign = TextAlign.End)
+                Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(n.label, Modifier.weight(1.2f), style = MaterialTheme.typography.bodyMedium, color = Nd.Text)
+                    if (showBefore) Text("${fmtUnit(before[n], n.unit)} ${n.unit}", Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     Text(
                         "${fmtUnit(after[n], n.unit)} ${n.unit}" + if (improved) " ✓" else "",
-                        Modifier.weight(1f), textAlign = TextAlign.End,
-                        color = a?.let { StatusColors.of(it.status) } ?: MaterialTheme.colorScheme.onSurface,
-                        fontWeight = if (improved) FontWeight.Bold else null,
+                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                        color = if (a != null && a.status != Status.OK) Nd.Orange else if (improved) Nd.GreenDark else Nd.Ink,
                     )
                 }
+                Divider()
             }
-            if (session.hasChanges) Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Alterações", style = MaterialTheme.typography.titleSmall)
-                    session.changes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                }
+            if (session.hasChanges) InfoBox(Modifier.padding(top = 10.dp)) {
+                Text("Alterações", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = Nd.Ink)
+                session.changes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.Text) }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (session.hasChanges) OutlinedButton(onClick = onUndo, modifier = Modifier.weight(1f)) { Text("Desfazer alterações") }
-            Button(onClick = { onSave(); saved = true }, modifier = Modifier.weight(1f)) { Text("Guardar dieta") }
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (session.hasChanges) SecondaryButton("Desfazer alterações", onUndo, Modifier.fillMaxWidth())
+            PrimaryButton("Guardar dieta", { onSave(); saved = true }, Modifier.fillMaxWidth())
         }
     }
 

@@ -1,5 +1,10 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -94,14 +99,14 @@ fun NutriApp(vm: AppViewModel) {
     val online by vm.online.collectAsStateWithLifecycle()
     val pending by vm.pendingWrites.collectAsStateWithLifecycle()
 
-    Scaffold(Modifier.fillMaxSize()) { padding ->
+    Scaffold(Modifier.fillMaxSize(), containerColor = Color.White) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!online) OfflineBanner(pending)
             Box(Modifier.weight(1f)) {
                 when (val s = session) {
                     Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = Nd.Green)
                             if (!online) Text("A carregar o perfil. Na primeira entrada é preciso rede.", Modifier.padding(16.dp))
                         }
                     }
@@ -313,14 +318,22 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
             }
         }
 
-        if (currentTab != null) NavigationBar {
-            tabs.forEach { t ->
-                NavigationBarItem(
-                    selected = currentTab == t.route,
-                    onClick = { goToTab(nav, t.route) },
-                    icon = { Icon(t.icon, contentDescription = null) },
-                    label = { Text(t.label) },
-                )
+        if (currentTab != null) {
+            HorizontalDivider(color = Nd.Divider)
+            NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+                tabs.forEach { t ->
+                    val on = currentTab == t.route
+                    NavigationBarItem(
+                        selected = on,
+                        onClick = { goToTab(nav, t.route) },
+                        icon = { Icon(t.icon, contentDescription = null) },
+                        label = { Text(t.label, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Nd.GreenDark, selectedTextColor = Nd.GreenDark, indicatorColor = Nd.GreenSoft,
+                            unselectedIconColor = Nd.Muted, unselectedTextColor = Nd.Muted,
+                        ),
+                    )
+                }
             }
         }
     }

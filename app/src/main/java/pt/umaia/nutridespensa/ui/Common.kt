@@ -1,34 +1,54 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import pt.umaia.nutridespensa.data.ItemOrigin
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.domain.Status
+import pt.umaia.nutridespensa.ui.theme.Nd
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -58,13 +78,16 @@ fun fmtNutrient(n: Nutrient, v: Double) = if (n == Nutrient.KCAL) "${fmt(v, 0)} 
 /** Converte texto escrito pelo utilizador ("6,2" ou "6.2") em número. */
 fun parseNum(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()
 
-/** Cores de estado. O texto (Falta/OK/Excede) aparece sempre junto, para não depender só da cor. */
+/**
+ * Cores de estado. No desenho, faltas e excessos são laranja e o OK é verde;
+ * o texto (Falta/OK/Excede) aparece sempre junto, para não depender só da cor.
+ */
 object StatusColors {
-    val missing = Color(0xFFE08A00)
-    val ok = Color(0xFF2E7D32)
-    val excess = Color(0xFFC62828)
-    val warning = Color(0xFFE65100)
-    val warningBg = Color(0xFFFFF3E0)
+    val missing = Nd.Orange
+    val ok = Nd.Green
+    val excess = Nd.Orange
+    val warning = Nd.Orange
+    val warningBg = Nd.OrangeBg
 
     fun of(s: Status) = when (s) {
         Status.MISSING -> missing
@@ -73,79 +96,288 @@ object StatusColors {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ---------------------------------------------------------------- Barras
+
+/** Barra superior: título a negrito à esquerda, ação em texto à direita, linha por baixo. */
 @Composable
-fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}) {
-    TopAppBar(
-        title = { Text(title) },
-        navigationIcon = {
+fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp).padding(start = if (onBack != null) 4.dp else 18.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (onBack != null) IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Nd.Ink)
             }
-        },
-        actions = { actions() },
-    )
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.weight(1f), maxLines = 1)
+            actions()
+        }
+        HorizontalDivider(color = Nd.Divider)
+    }
 }
 
-/** Faixa no topo quando não há rede (estado offline transversal). */
+/** Ação em texto na barra superior («Definições», «Editar nome», «1 de 2»). */
+@Composable
+fun TopAction(text: String, onClick: (() -> Unit)? = null) {
+    if (onClick == null) Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Muted, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 10.dp))
+    else TextButton(onClick = onClick) { Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Label, fontWeight = FontWeight.SemiBold) }
+}
+
+/** Faixa «Sem rede» (estado offline transversal). */
 @Composable
 fun OfflineBanner(pending: Int) {
-    Surface(color = StatusColors.warningBg, modifier = Modifier.fillMaxWidth()) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .background(Nd.OfflineBg, RoundedCornerShape(10.dp))
+            .border(1.5.dp, Nd.OfflineBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
         Text(
-            text = "Sem rede. Podes continuar a usar a app." +
-                if (pending > 0) " $pending ${if (pending == 1) "alteração sincroniza" else "alterações sincronizam"} quando voltar a ligação." else "",
-            color = StatusColors.warning,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Sem rede. ") }
+                append("Podes continuar a usar a app.")
+                if (pending > 0) append(" $pending ${if (pending == 1) "alteração sincroniza" else "alterações sincronizam"} quando voltar a ligação.")
+            },
+            color = Nd.OfflineText, style = MaterialTheme.typography.bodySmall,
         )
     }
 }
 
-/** Pequena etiqueta arredondada (origem do alimento, estado na despensa, etc.). */
+// ---------------------------------------------------------------- Botões
+
+private val ButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+
+/** Botão principal: verde cheio, em pílula. */
 @Composable
-fun Tag(text: String, color: Color = MaterialTheme.colorScheme.secondary) {
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Button(
+        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 46.dp),
+        contentPadding = ButtonPadding,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Nd.Green, contentColor = Color.White,
+            disabledContainerColor = Nd.Border, disabledContentColor = Color.White,
+        ),
+    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+}
+
+/** Botão secundário: contorno verde, texto verde-escuro. */
+@Composable
+fun SecondaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 44.dp),
+        contentPadding = ButtonPadding,
+        border = BorderStroke(1.5.dp, if (enabled) Nd.Green else Nd.Border),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.GreenDark),
+        content = content,
+    )
+}
+
+@Composable
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
+    SecondaryButton(onClick, modifier, enabled) { Text(text, style = MaterialTheme.typography.labelLarge) }
+
+/** Botão neutro (ex.: «Continuar com Google»): contorno cinzento, texto escuro. */
+@Composable
+fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 44.dp),
+        contentPadding = ButtonPadding,
+        border = BorderStroke(1.5.dp, Nd.Border),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.Ink),
+    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+}
+
+/** Ligação em texto verde (ex.: «Esqueci-me da palavra-passe»). */
+@Composable
+fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.GreenDark)
+    }
+}
+
+// ---------------------------------------------------------------- Campos
+
+/**
+ * Campo de texto com a etiqueta por cima (como no desenho).
+ * [warning] pinta o campo a laranja e mostra o motivo por baixo (campos por confirmar, 07b).
+ */
+@Composable
+fun Field(
+    label: String?,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    suffix: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
+    warning: String? = null,
+    error: String? = null,
+    readOnly: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val orange = warning != null || error != null
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (label != null) Text(label, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            readOnly = readOnly,
+            placeholder = placeholder?.let { { Text(it, color = Nd.Muted) } },
+            suffix = suffix?.let { { Text(it, color = Nd.Ink) } },
+            leadingIcon = leading,
+            trailingIcon = trailing,
+            isError = error != null,
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = Nd.Ink),
+            shape = RoundedCornerShape(8.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                unfocusedBorderColor = if (orange) Nd.Orange else Nd.Border,
+                focusedBorderColor = if (orange) Nd.Orange else Nd.Green,
+                errorBorderColor = Nd.Orange,
+                unfocusedContainerColor = if (orange) Nd.OrangeField else Color.White,
+                focusedContainerColor = if (orange) Nd.OrangeField else Color.White,
+                errorContainerColor = Nd.OrangeField,
+                cursorColor = Nd.Green,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val note = error ?: warning
+        if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = if (error != null) Nd.Orange else Nd.Label)
+    }
+}
+
+// ---------------------------------------------------------------- Chips e etiquetas
+
+/** Chip em pílula; selecionado fica verde-claro com contorno verde. */
+@Composable
+fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier
-            .background(color.copy(alpha = 0.12f), RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 2.dp)
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (selected) Nd.GreenSoft else Color.White)
+            .border(1.dp, if (selected) Nd.Green else Nd.Border, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) Nd.GreenDark else Nd.Text)
+    }
+}
+
+/** Etiqueta em pílula com contorno (origem, estado na despensa, tipo de sugestão). */
+@Composable
+fun Tag(text: String, color: Color = Nd.Text, border: Color = Nd.Border, background: Color = Color.White) {
+    Box(
+        Modifier.background(background, RoundedCornerShape(50))
+            .border(1.dp, border, RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(text, color = color, style = MaterialTheme.typography.labelSmall)
     }
 }
 
+/** Etiqueta verde-clara (ex.: «Lido do rótulo · por 100 g»). */
 @Composable
-fun StockTag(stock: Stock) = Tag(stock.label, if (stock == Stock.HAVE) StatusColors.ok else StatusColors.missing)
+fun SoftTag(text: String) = Tag(text, color = Nd.GreenDark, border = Nd.Border, background = Nd.GreenSoft)
+
+@Composable
+fun StockTag(stock: Stock) =
+    if (stock == Stock.HAVE) Tag(stock.label) else Tag(stock.label, color = Nd.Orange, border = Nd.Orange)
 
 @Composable
 fun OriginTag(origin: ItemOrigin, stock: Stock?) = when {
-    origin == ItemOrigin.INSA -> Tag("INSA", MaterialTheme.colorScheme.tertiary)
-    stock == Stock.TO_BUY -> Tag("Por comprar", StatusColors.missing)
-    else -> Tag("Despensa", StatusColors.ok)
+    origin == ItemOrigin.INSA -> Tag("INSA")
+    stock == Stock.TO_BUY -> Tag("Por comprar", color = Nd.Orange, border = Nd.Orange)
+    else -> Tag("Despensa")
 }
 
-/** Linha "Proteína  92 / 110 g" com barra de progresso e estado. */
+// ---------------------------------------------------------------- Caixas
+
+/** Caixa cinzenta arredondada (cartões e blocos de informação). */
 @Composable
-fun ProgressRow(label: String, value: Double, target: Double, unit: String, status: Status?, statusText: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+fun InfoBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Nd.Box)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content,
+    )
+}
+
+/** Caixa de aviso laranja (alertas, leitura fraca, sem rede no código de barras). */
+@Composable
+fun WarnBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth()
+            .background(Nd.OrangeBg, RoundedCornerShape(10.dp))
+            .border(1.5.dp, Nd.Orange, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        content = content,
+    )
+}
+
+/** Texto de aviso com a primeira parte a negrito: «3 campos por confirmar. A foto…». */
+@Composable
+fun WarnText(bold: String, rest: String) = Text(
+    buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
+        append(" ")
+        append(rest)
+    },
+    color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall,
+)
+
+/** Título pequeno de secção (ex.: «Pequeno-almoço», «Adicionar produto»). */
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier) =
+    Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Label, modifier = modifier)
+
+@Composable
+fun Divider() = HorizontalDivider(color = Nd.Box)
+
+// ---------------------------------------------------------------- Progresso
+
+/** Barra fina arredondada. */
+@Composable
+fun ThinBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Nd.Divider)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
+/** Linha «Proteína 92 / 110 g ............ Falta 18 g» com barra fina por baixo. */
+@Composable
+fun ProgressRow(label: String, value: Double, target: Double, unit: String, status: Status?, statusText: String? = null, barColor: Color? = null, statusColor: Color? = null) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text("${fmtUnit(value, unit)} / ${fmtUnit(target, unit)} $unit", style = MaterialTheme.typography.bodyMedium)
-            if (status != null) {
-                Text(
-                    "  " + (statusText ?: status.label),
-                    color = StatusColors.of(status),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            Text(
+                buildAnnotatedString {
+                    append(label)
+                    withStyle(SpanStyle(color = Nd.Muted, fontSize = MaterialTheme.typography.bodySmall.fontSize)) {
+                        append("  ${fmtUnit(value, unit)} / ${fmtUnit(target, unit)} $unit")
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium, color = Nd.Ink, modifier = Modifier.weight(1f),
+            )
+            if (status != null) Text(
+                statusText ?: status.label,
+                color = statusColor ?: StatusColors.of(status),
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            )
         }
-        LinearProgressIndicator(
-            progress = { (if (target <= 0) 0.0 else value / target).toFloat().coerceIn(0f, 1f) },
-            color = status?.let { StatusColors.of(it) } ?: MaterialTheme.colorScheme.primary,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        ThinBar(
+            fraction = (if (target <= 0) 0.0 else value / target).toFloat(),
+            color = barColor ?: status?.let { StatusColors.of(it) } ?: Nd.Green,
         )
     }
 }
+
+// ---------------------------------------------------------------- Outros
 
 @Composable
 fun EmptyState(text: String, action: @Composable () -> Unit = {}) {
@@ -154,16 +386,17 @@ fun EmptyState(text: String, action: @Composable () -> Unit = {}) {
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = Nd.Muted)
         action()
     }
 }
 
 @Composable
-fun Disclaimer() {
+fun Disclaimer(modifier: Modifier = Modifier) {
     Text(
         "Informação geral, não é aconselhamento clínico.",
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = Nd.Muted,
+        modifier = modifier,
     )
 }

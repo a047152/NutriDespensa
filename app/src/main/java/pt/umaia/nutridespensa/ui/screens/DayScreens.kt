@@ -1,5 +1,24 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import pt.umaia.nutridespensa.ui.Divider
+import pt.umaia.nutridespensa.ui.Field
+import pt.umaia.nutridespensa.ui.InfoBox
+import pt.umaia.nutridespensa.ui.LinkButton
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.SectionLabel
+import pt.umaia.nutridespensa.ui.SoftTag
+import pt.umaia.nutridespensa.ui.TopAction
+import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -85,32 +104,36 @@ fun DaysScreen(
         Column(Modifier.fillMaxSize()) {
             AppTopBar("Os meus dias")
             if (diets.isEmpty()) {
-                EmptyState("Ainda não montaste nenhum dia.") { Button(onClick = { creating = true }) { Text("Montar dia") } }
+                EmptyState("Ainda não montaste nenhum dia.") { PrimaryButton("Montar dia", { creating = true }) }
                 return@Column
             }
-            LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 88.dp)) {
                 items(diets, key = { it.id }) { d ->
                     val kcal = catalog.totals(d)[Nutrient.KCAL]
-                    ListItem(
-                        headlineContent = { Text(d.name, fontWeight = if (d.id == activeId) FontWeight.Bold else null) },
-                        supportingContent = {
+                    val active = d.id == activeId
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onOpen(d) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(d.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                                if (active) SoftTag("ativa")
+                            }
                             Text(
-                                "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal" +
-                                    (if (d.id == activeId) " · ativa" else "") +
-                                    (if (d.pendingSync) " · por sincronizar" else "")
+                                "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal" + (if (d.pendingSync) " · por sincronizar" else ""),
+                                style = MaterialTheme.typography.bodySmall, color = if (d.pendingSync) Nd.Orange else Nd.Muted,
                             )
-                        },
-                        trailingContent = {
-                            IconButton(onClick = { toDelete = d }) { Icon(Icons.Filled.Delete, contentDescription = "Apagar ${d.name}") }
-                        },
-                        modifier = Modifier.clickable { onOpen(d) },
-                    )
-                    HorizontalDivider()
+                        }
+                        IconButton(onClick = { toDelete = d }) { Icon(Icons.Filled.Delete, contentDescription = "Apagar ${d.name}", tint = Nd.Muted) }
+                    }
+                    Divider()
                 }
             }
         }
         if (diets.isNotEmpty()) ExtendedFloatingActionButton(
-            onClick = { creating = true }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Novo dia") },
+            onClick = { creating = true }, containerColor = Nd.Green, contentColor = Color.White, shape = RoundedCornerShape(50),
+            icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Novo dia", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
     }
@@ -133,7 +156,7 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onConfirm:
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nome") }, singleLine = true) },
+        text = { Field("Nome", name, { name = it }) },
         confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onConfirm(name.trim()) }) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
@@ -164,16 +187,15 @@ fun DayEditorScreen(
     )
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(diet.name, onBack = onBack) {
-            IconButton(onClick = { renaming = true }) { Icon(Icons.Filled.Edit, contentDescription = "Editar nome") }
-        }
-        LazyColumn(Modifier.weight(1f)) {
+        AppTopBar(diet.name, onBack = onBack) { TopAction("Editar nome") { renaming = true } }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             if (diet.isEmpty) item {
-                Text("Adiciona o primeiro alimento.", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Adiciona o primeiro alimento.", modifier = Modifier.padding(vertical = 8.dp), color = Nd.Muted,
+                    style = MaterialTheme.typography.bodySmall)
             }
             diet.meals.forEachIndexed { mi, meal ->
                 item(key = "meal$mi") {
-                    Text(meal.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                    SectionLabel(meal.name, Modifier.padding(top = 12.dp, bottom = 2.dp))
                 }
                 meal.items.forEachIndexed { ii, item ->
                     item(key = "item$mi-$ii-${item.refId}-${item.grams}") {
@@ -183,40 +205,56 @@ fun DayEditorScreen(
                             enableDismissFromStartToEnd = false,
                             onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) updateItem(mi, ii, null) },
                             backgroundContent = {
-                                Box(Modifier.fillMaxSize().background(StatusColors.excess).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                                    Text("Remover", color = MaterialTheme.colorScheme.onError)
+                                Box(Modifier.fillMaxSize().background(Nd.Orange).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                                    Text("Remover", color = Color.White, fontWeight = FontWeight.SemiBold)
                                 }
                             },
                         ) {
                             val exists = catalog.exists(item)
                             val kcal = catalog.totals(item)[Nutrient.KCAL]
-                            ListItem(
-                                headlineContent = { Text("${item.name} · ${fmt(item.grams, 0)} g") },
-                                supportingContent = {
-                                    if (exists) Text("${fmt(kcal, 0)} kcal")
-                                    else Text("Já não existe na despensa", color = StatusColors.excess)
-                                },
-                                trailingContent = { OriginTag(item.origin, catalog.product(item)?.stock) },
-                                modifier = Modifier.clickable { editing = mi to ii },
-                            )
+                            Column(Modifier.background(Color.White)) {
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { editing = mi to ii }.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${item.name} · ${fmt(item.grams, 0)} g", style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
+                                        if (exists) Text("${fmt(kcal, 0)} kcal", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                                        else Text("Já não existe na despensa", style = MaterialTheme.typography.bodySmall, color = Nd.Orange)
+                                    }
+                                    OriginTag(item.origin, catalog.product(item)?.stock)
+                                }
+                                Divider()
+                            }
                         }
                     }
                 }
                 item(key = "add$mi") {
-                    TextButton(onClick = { addingTo = mi }, modifier = Modifier.padding(start = 8.dp)) { Text("+ Adicionar alimento") }
+                    LinkButton("+ Adicionar alimento", { addingTo = mi })
                 }
             }
         }
-        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Nd.Box)
+                    .clickable(enabled = !diet.isEmpty, onClick = onAnalyze)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("${fmt(totals[Nutrient.KCAL], 0)} / ${fmt(targets.kcal, 0)} kcal", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(fmt(totals[Nutrient.KCAL], 0)) }
+                            append(" / ${fmt(targets.kcal, 0)} kcal")
+                        },
+                        style = MaterialTheme.typography.bodyMedium, color = Nd.Ink,
+                    )
                     Text(
                         "P ${fmt(totals[Nutrient.PROTEIN], 0)} · H ${fmt(totals[Nutrient.CARBS], 0)} · G ${fmt(totals[Nutrient.FAT], 0)} g",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
                     )
                 }
-                Button(onClick = onAnalyze, enabled = !diet.isEmpty) { Text("Analisar ›") }
+                Text("Analisar ›", style = MaterialTheme.typography.labelLarge, color = if (diet.isEmpty) Nd.Border else Nd.GreenDark)
             }
         }
     }
@@ -260,17 +298,14 @@ private fun GramsDialog(item: DietItem, per100: Nutrients?, onDismiss: () -> Uni
         title = { Text(item.name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = grams, onValueChange = { grams = it }, label = { Text("Quantidade (g)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-                if (g != null && per100 != null) Text(preview(per100, g), style = MaterialTheme.typography.bodySmall)
+                Field("Quantidade (g)", grams, { grams = it }, keyboardType = KeyboardType.Decimal)
+                if (g != null && per100 != null) Text(preview(per100, g), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             }
         },
         confirmButton = { TextButton(enabled = g != null && g > 0, onClick = { onSave(g!!) }) { Text("Guardar") } },
         dismissButton = {
             Row {
-                TextButton(onClick = onRemove) { Text("Remover", color = StatusColors.excess) }
+                TextButton(onClick = onRemove) { Text("Remover", color = Nd.Orange) }
                 TextButton(onClick = onDismiss) { Text("Cancelar") }
             }
         },
@@ -305,18 +340,23 @@ private fun AddFoodSheet(
     val toBuy = catalog.products.values.filter { it.stock == Stock.TO_BUY }.sortedBy { it.name }
     fun matches(name: String) = query.isBlank() || name.contains(query.trim(), ignoreCase = true)
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(Modifier.padding(horizontal = 16.dp).heightIn(min = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Adicionar a: ${mealName.lowercase()}", style = MaterialTheme.typography.titleMedium)
-            PrimaryTabRow(selectedTabIndex = tab) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color.White) {
+        Column(Modifier.padding(horizontal = 16.dp).heightIn(min = 400.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Adicionar ao ${mealName.lowercase()}", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+            PrimaryTabRow(
+                selectedTabIndex = tab, containerColor = Color.White, contentColor = Nd.GreenDark,
+                indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = Nd.Green, width = 64.dp) },
+                divider = { HorizontalDivider(color = Nd.Divider) },
+            ) {
                 listOf("Despensa", "Tabela INSA", "Por comprar").forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i; selected = null }, text = { Text(t) })
+                    Tab(
+                        selected = tab == i, onClick = { tab = i; selected = null },
+                        selectedContentColor = Nd.GreenDark, unselectedContentColor = Nd.Label,
+                        text = { Text(t, style = MaterialTheme.typography.labelMedium, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
+                    )
                 }
             }
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Pesquisar") },
-                leadingIcon = { Icon(Icons.Filled.Search, null) }, modifier = Modifier.fillMaxWidth(),
-            )
+            Field(null, query, { query = it }, placeholder = "Pesquisar", leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) })
 
             val rows: List<Triple<ItemOrigin, String, Pair<String, Nutrients>>> = when (tab) {
                 0 -> have.filter { matches(it.name) }.map { Triple(ItemOrigin.PANTRY, it.id, it.name to it.per100) }
@@ -328,44 +368,43 @@ private fun AddFoodSheet(
                 items(rows, key = { it.second }) { r ->
                     val (origin, id, np) = r
                     val isSel = selected?.second == id
-                    ListItem(
-                        headlineContent = { Text(np.first, fontWeight = if (isSel) FontWeight.Bold else null) },
-                        supportingContent = {
-                            Text(
-                                (if (origin == ItemOrigin.INSA) "INSA · " else if (tab == 2) "Por comprar · " else "") +
-                                    "${np.second.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g"
-                            )
-                        },
-                        modifier = Modifier.clickable { selected = r },
-                    )
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .background(if (isSel) Nd.GreenSoft else Color.White)
+                            .clickable { selected = r }
+                            .padding(horizontal = 6.dp, vertical = 9.dp)
+                    ) {
+                        Text(np.first, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                        Text(
+                            (if (origin == ItemOrigin.INSA) "INSA · " else if (tab == 2) "Por comprar · " else "Despensa · ") +
+                                "${np.second.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g",
+                            style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
+                        )
+                    }
+                    Divider()
                 }
                 if (rows.isEmpty()) item {
-                    Text("Nada encontrado. Lê o rótulo ou cria à mão.", modifier = Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Nada encontrado. Lê o rótulo ou cria à mão.", modifier = Modifier.padding(8.dp), color = Nd.Muted,
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
 
             if (tab == 2) {
-                Text("Produto novo que ainda não tens:", style = MaterialTheme.typography.labelLarge)
+                SectionLabel("Produto novo que ainda não tens:")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Sem rede não dá para procurar o código no Open Food Facts: só manual.
-                    if (online) OutlinedButton(onClick = { onNewProductToBuy(true) }) { Text("Código de barras") }
-                    OutlinedButton(onClick = { onNewProductToBuy(false) }) { Text("Criar à mão") }
+                    if (online) SecondaryButton("Código de barras", { onNewProductToBuy(true) }, Modifier.weight(1f))
+                    SecondaryButton("Criar à mão", { onNewProductToBuy(false) }, Modifier.weight(1f))
                 }
             }
 
             selected?.let { (origin, id, np) ->
                 val g = parseNum(grams)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = grams, onValueChange = { grams = it }, label = { Text("Quantidade (g)") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
-                    )
-                    Button(enabled = g != null && g > 0, onClick = { onAdd(DietItem(origin, id, np.first, g!!)) }) { Text("Adicionar") }
+                InfoBox {
+                    Field("Quantidade (g)", grams, { grams = it }, keyboardType = KeyboardType.Decimal)
+                    if (g != null) Text("${np.first}: ${preview(np.second, g)}", style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
                 }
-                if (g != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tag(np.first)
-                    Text(preview(np.second, g), style = MaterialTheme.typography.bodySmall)
-                }
+                PrimaryButton("Adicionar", { onAdd(DietItem(origin, id, np.first, g!!)) }, Modifier.fillMaxWidth(), enabled = g != null && g > 0)
             }
             Box(Modifier.padding(bottom = 24.dp))
         }

@@ -1,5 +1,19 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import pt.umaia.nutridespensa.ui.LinkButton
+import pt.umaia.nutridespensa.ui.PrimaryButton
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.WarnBox
+import pt.umaia.nutridespensa.ui.theme.Nd
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -196,76 +210,117 @@ fun CaptureScreen(
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Adicionar produto", onBack = onBack)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            CaptureMode.entries.forEachIndexed { i, m ->
-                SegmentedButton(
-                    selected = mode == m, onClick = { mode = m; message = null; offlineBarcode = false },
-                    shape = SegmentedButtonDefaults.itemShape(i, CaptureMode.entries.size),
-                ) { Text(if (m == CaptureMode.LABEL) "Rótulo" else "Código de barras") }
+        // Seletor Rótulo / Código de barras em pílula, como no desenho.
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(50))
+                .border(1.5.dp, Nd.Green, RoundedCornerShape(50)),
+        ) {
+            CaptureMode.entries.forEach { m ->
+                val on = mode == m
+                Box(
+                    Modifier.weight(1f).background(if (on) Nd.Green else Color.White)
+                        .clickable { mode = m; message = null; offlineBarcode = false }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (m == CaptureMode.LABEL) "Rótulo" else "Código de barras",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (on) Color.White else Nd.GreenDark,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
             }
         }
 
-        Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(10.dp)).background(Color(0xFF26332A)),
+            contentAlignment = Alignment.Center,
+        ) {
             if (hasPermission) {
                 AndroidView(
                     factory = { ctx -> PreviewView(ctx).also { it.controller = controller } },
                     modifier = Modifier.fillMaxSize(),
                 )
-                // Guia de enquadramento
+                // Guia de enquadramento tracejada
                 Box(
-                    Modifier.fillMaxWidth(if (mode == CaptureMode.LABEL) 0.85f else 0.75f)
-                        .fillMaxSize(if (mode == CaptureMode.LABEL) 0.7f else 0.3f)
-                        .border(2.dp, Color.White, RoundedCornerShape(12.dp))
-                )
-                Surface(color = Color.Black.copy(alpha = 0.55f), shape = RoundedCornerShape(8.dp), modifier = Modifier.align(Alignment.TopCenter).padding(8.dp)) {
+                    Modifier.fillMaxWidth(if (mode == CaptureMode.LABEL) 0.72f else 0.75f)
+                        .fillMaxSize(if (mode == CaptureMode.LABEL) 0.78f else 0.3f)
+                        .drawBehind {
+                            drawRoundRect(
+                                color = Color.White,
+                                cornerRadius = CornerRadius(4.dp.toPx()),
+                                style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
+                            )
+                        },
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
                     Text(
                         if (mode == CaptureMode.LABEL) "Enquadra a tabela nutricional" else "Aponta para o código de barras",
-                        color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(10.dp),
                     )
                 }
-                if (busy) CircularProgressIndicator()
+                if (busy) CircularProgressIndicator(color = Color.White)
             } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("A app precisa da câmara para ler rótulos e códigos de barras. Também podes escolher uma foto ou introduzir os valores à mão.")
-                    if (askedOnce) OutlinedButton(onClick = {
+                Column(
+                    Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "A app precisa da câmara para ler rótulos e códigos de barras. Também podes escolher uma foto ou introduzir os valores à mão.",
+                        color = Color.White, style = MaterialTheme.typography.bodySmall,
+                    )
+                    PrimaryButton("Permitir câmara", { permissionLauncher.launch(Manifest.permission.CAMERA) })
+                    if (askedOnce) LinkButton("Abrir definições", {
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                    }) { Text("Abrir definições") }
-                    Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Permitir câmara") }
+                    })
                 }
             }
         }
 
         if (offlineBarcode) {
-            Surface(color = StatusColors.warningBg, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                WarnBox {
                     Text(
                         "Não foi possível procurar este código (sem rede). Lê o rótulo ou introduz os valores à mão.",
-                        color = StatusColors.warning,
+                        color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { offlineBarcode = false; mode = CaptureMode.LABEL }) { Text("Ler rótulo") }
-                        OutlinedButton(onClick = onManual) { Text("À mão") }
-                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("Ler rótulo", { offlineBarcode = false; mode = CaptureMode.LABEL }, Modifier.weight(1f))
+                    SecondaryButton("À mão", onManual, Modifier.weight(1f))
                 }
             }
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
-
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            TextButton(onClick = onManual) { Text("Introduzir à mão") }
-            if (mode == CaptureMode.LABEL && hasPermission) {
-                FilledIconButton(onClick = { takePhoto() }, enabled = !busy, shape = CircleShape, modifier = Modifier.size(64.dp)) {
-                    Box(Modifier.size(28.dp).background(Color.White, CircleShape))
-                }
+        message?.let {
+            Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
             }
-            TextButton(
-                onClick = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !busy && mode == CaptureMode.LABEL,
-            ) { Text("Galeria") }
+        }
+
+        Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
+            if (mode == CaptureMode.LABEL && hasPermission) {
+                // Botão de disparo: círculo com contorno verde.
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape)
+                        .border(4.dp, if (busy) Nd.Border else Nd.Green, CircleShape)
+                        .clickable(enabled = !busy) { takePhoto() }
+                        .semantics { contentDescription = "Tirar foto" },
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            LinkButton("Introduzir valores à mão", onManual)
+            if (mode == CaptureMode.LABEL) LinkButton(
+                "Escolher da galeria",
+                { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                enabled = !busy,
+            )
         }
     }
 }
