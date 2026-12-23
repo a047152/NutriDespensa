@@ -82,11 +82,16 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (diet == null || diet.isEmpty) {
-                InfoBox {
-                    Text("Ainda não montaste nenhum dia.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
-                    Text("Monta um dia com produtos da tua despensa e alimentos genéricos para veres como fica face às metas.",
+                if (diet != null) InfoBox {
+                    Text("«${diet.name}» ainda está vazia.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                    Text("Adiciona alimentos para veres como fica face às metas.",
                         style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-                    PrimaryButton("Montar dia", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
+                    PrimaryButton("Adicionar alimentos", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
+                } else InfoBox {
+                    Text("Ainda não montaste nenhuma dieta.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                    Text("Monta uma dieta com produtos da tua despensa e alimentos genéricos para veres como fica face às metas.",
+                        style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    PrimaryButton("Montar dieta", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
                 }
             } else {
                 val totals = catalog.totals(diet)
@@ -106,15 +111,15 @@ fun HomeScreen(
                     )
                     ThinBar((totals[Nutrient.KCAL] / targets.kcal).toFloat(), Nd.Green)
                     Text(
-                        "P ${fmt(totals[Nutrient.PROTEIN], 0)}/${fmt(targets.protein, 0)} g · " +
-                            "H ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
-                            "G ${fmt(totals[Nutrient.FAT], 0)}/${fmt(targets.fat, 0)} g",
+                        "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)}/${fmt(targets.protein, 0)} g · " +
+                            "Hidratos ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
+                            "Gordura ${fmt(totals[Nutrient.FAT], 0)}/${fmt(targets.fat, 0)} g",
                         style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
                     )
                 }
                 val alerts = checks.filter { it.status != Status.OK && it.nutrient != Nutrient.KCAL }
                 if (alerts.isEmpty()) {
-                    InfoBox { Text("Este dia cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold) }
+                    InfoBox { Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold) }
                 } else {
                     WarnBox {
                         Text("${alerts.size} ${if (alerts.size == 1) "alerta" else "alertas"}",

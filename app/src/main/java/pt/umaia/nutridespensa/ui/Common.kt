@@ -1,6 +1,12 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,9 +40,21 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +67,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import pt.umaia.nutridespensa.R
 import pt.umaia.nutridespensa.data.ItemOrigin
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Stock
@@ -155,17 +174,30 @@ fun OfflineBanner(pending: Int) {
 
 // ---------------------------------------------------------------- Botões
 
+/** Curva rápida no início: a resposta ao toque nota-se logo. */
+private val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+/** Encolhe um pouco enquanto o dedo carrega. Desliga-se se o utilizador desativar as animações no Android. */
+@Composable
+fun Modifier.pressScale(source: InteractionSource): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(150, easing = EaseOut), label = "press")
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
 private val ButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 
 /** Botão principal: verde cheio, em pílula. */
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
     Button(
-        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 46.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.pressScale(source).heightIn(min = 46.dp),
+        interactionSource = source,
         contentPadding = ButtonPadding,
         colors = ButtonDefaults.buttonColors(
             containerColor = Nd.Green, contentColor = Color.White,
-            disabledContainerColor = Nd.Border, disabledContentColor = Color.White,
+            disabledContainerColor = Nd.Divider, disabledContentColor = Nd.Muted,
         ),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
@@ -173,11 +205,13 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 /** Botão secundário: contorno verde, texto verde-escuro. */
 @Composable
 fun SecondaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
     OutlinedButton(
-        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 44.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.pressScale(source).heightIn(min = 44.dp),
+        interactionSource = source,
         contentPadding = ButtonPadding,
         border = BorderStroke(1.5.dp, if (enabled) Nd.Green else Nd.Border),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.GreenDark),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.GreenDark, disabledContentColor = Nd.Muted),
         content = content,
     )
 }
@@ -189,11 +223,13 @@ fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
 /** Botão neutro (ex.: «Continuar com Google»): contorno cinzento, texto escuro. */
 @Composable
 fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
     OutlinedButton(
-        onClick = onClick, enabled = enabled, modifier = modifier.heightIn(min = 44.dp),
+        onClick = onClick, enabled = enabled, modifier = modifier.pressScale(source).heightIn(min = 44.dp),
+        interactionSource = source,
         contentPadding = ButtonPadding,
         border = BorderStroke(1.5.dp, Nd.Border),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.Ink),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.Ink, disabledContentColor = Nd.Muted),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
 
@@ -228,6 +264,7 @@ fun Field(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val orange = warning != null || error != null
+    var showPassword by remember { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (label != null) Text(label, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
         OutlinedTextField(
@@ -238,9 +275,19 @@ fun Field(
             placeholder = placeholder?.let { { Text(it, color = Nd.Muted) } },
             suffix = suffix?.let { { Text(it, color = Nd.Ink) } },
             leadingIcon = leading,
-            trailingIcon = trailing,
+            trailingIcon = if (password) {
+                {
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(
+                            painterResource(if (showPassword) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                            contentDescription = if (showPassword) "Esconder palavra-passe" else "Mostrar palavra-passe",
+                            tint = Nd.Muted,
+                        )
+                    }
+                }
+            } else trailing,
             isError = error != null,
-            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = if (password && !showPassword) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = Nd.Ink),
             shape = RoundedCornerShape(8.dp),
@@ -373,12 +420,19 @@ fun Divider() = HorizontalDivider(color = Nd.Box)
 
 // ---------------------------------------------------------------- Progresso
 
-/** Barra fina arredondada. */
+/** Barra fina arredondada. Cresce da primeira vez e quando o valor muda; ao voltar ao ecrã já aparece no sítio. */
 @Composable
 fun ThinBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Nd.Divider)) {
-        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
-    }
+    val target = fraction.coerceIn(0f, 1f)
+    var shown by rememberSaveable { mutableFloatStateOf(0f) }
+    LaunchedEffect(target) { shown = target }
+    val width by animateFloatAsState(shown, tween(250, easing = EaseOut), label = "bar")
+    Box(
+        modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Nd.Divider).drawBehind {
+            if (width > 0f) drawRoundRect(color, size = Size((size.width * width).coerceAtLeast(size.height), size.height),
+                cornerRadius = CornerRadius(size.height / 2))
+        }
+    )
 }
 
 /** Linha «Proteína 92 / 110 g ............ Falta 18 g» com barra fina por baixo. */

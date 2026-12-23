@@ -24,6 +24,8 @@ data class Suggestion(
     /** Texto curto para a lista de alterações do ecrã 12. */
     val changeText: String,
     val result: Diet,
+    /** Alimento proposto (null ao remover), para não sugerir o mesmo duas vezes. */
+    val foodId: String? = null,
 ) {
     /** Identificador estável para "Ignorar". */
     val key get() = "$type|$title"
@@ -35,7 +37,8 @@ data class Suggestion(
  * Regra 1 (faltas): para cada nutriente em falta, da maior falta relativa para a menor,
  * escolhe o alimento com mais desse nutriente por kcal, primeiro na despensa ("Tenho"),
  * depois nos produtos "Por comprar" e por fim na tabela genérica. A quantidade cobre a
- * falta (entre 30 e 250 g) e é reduzida se fizer passar outra meta.
+ * falta até ao limite de uma porção normal ([maxPortion]), contando com o que a dieta já tem desse
+ * alimento, e é reduzida se fizer passar outra meta.
  *
  * Regra 2 (excessos): para cada nutriente em excesso, encontra o item que mais contribui e
  * propõe um substituto com pelo menos 30 % menos desse nutriente e energia parecida,
@@ -64,7 +67,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
 
         for (check in order) {
             if (out.size >= max) break
-            val s = if (check.status == Status.MISSING) forDeficit(diet, check) else forExcess(diet, check)
+            val s = if (check.status == Status.MISSING) forDeficit(diet, check, out.mapNotNull { it.foodId }.toSet()) else forExcess(diet, check)
             if (s != null && s.key !in ignored && out.none { it.title == s.title }) out += s
         }
         return out
@@ -85,20 +88,25 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         return pantry + generic
     }
 
-    private fun forDeficit(diet: Diet, check: NutrientCheck): Suggestion? {
+    private fun forDeficit(diet: Diet, check: NutrientCheck, alreadySuggested: Set<String>): Suggestion? {
         val n = check.nutrient
         val missing = check.gap
         if (missing <= 0) return null
         val base = catalog.totals(diet)
 
-        val options = candidates().mapNotNull { c ->
+        val options = candidates().filter { it.id !in alreadySuggested }.mapNotNull { c ->
             val per100 = c.per100[n] ?: return@mapNotNull null
             if (per100 <= 0) return@mapNotNull null
             val kcal = c.per100.kcal ?: 0.0
             // Densidade: nutriente por 100 kcal (para energia, kcal por 100 g).
             val density = if (n == Nutrient.KCAL) per100 else per100 / maxOf(kcal, 1.0) * 100
-            var grams = roundDown10(missing / per100 * 100).coerceIn(MIN_G, MAX_G)
-            grams = fitWithoutNewExcess(base, c.per100, grams) ?: return@mapNotNull null
+            // Uma porção por dia, no total: o que a dieta já tem deste alimento também conta.
+            val portion = maxPortion(c.per100)
+            val room = roundDown10(portion - diet.allItems.filter { it.origin == c.origin && it.refId == c.id }.sumOf { it.grams })
+            val min = minOf(MIN_G, portion)
+            if (room < min) return@mapNotNull null
+            val wanted = roundDown10(missing / per100 * 100).coerceIn(min, room)
+            val grams = fitWithoutNewExcess(base, c.per100, wanted, min) ?: return@mapNotNull null
             Triple(c, grams, density)
         }
         // Prioridade de origem primeiro (despensa > por comprar > tabela), depois densidade.
@@ -117,13 +125,14 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             effect = effectText(delta, primary = n),
             changeText = "+ ${c.name}, ${fmt(grams)} g" + if (c.priority == 1) " (por comprar)" else "",
             result = result,
+            foodId = c.id,
         )
     }
 
     /** Reduz a quantidade até não criar excessos novos. Devolve null se ficar abaixo do mínimo. */
-    private fun fitWithoutNewExcess(base: Totals, per100: Nutrients, startGrams: Double): Double? {
+    private fun fitWithoutNewExcess(base: Totals, per100: Nutrients, startGrams: Double, min: Double): Double? {
         var g = startGrams
-        while (g >= MIN_G) {
+        while (g >= min) {
             val after = Analyzer.analyze(base + per100.forGrams(g), targets)
             val before = Analyzer.analyze(base, targets).associateBy { it.nutrient }
             val newExcess = after.any { it.status == Status.EXCESS && before[it.nutrient]?.status != Status.EXCESS }
@@ -150,6 +159,9 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             .filter { c -> c.origin == ItemOrigin.PANTRY || (category != null && catalog.generic[c.id]?.category == category) }
             .mapNotNull { c ->
                 val v = c.per100[n] ?: return@mapNotNull null
+                // Fora da mesma categoria, a troca não pode passar de uma porção normal do novo alimento.
+                val sameCategory = category != null && catalog.generic[c.id]?.category == category
+                if (!sameCategory && worst.grams > maxPortion(c.per100)) return@mapNotNull null
                 if (v > worstValue * 0.7) return@mapNotNull null
                 val k0 = worst100.kcal ?: return@mapNotNull null
                 val k1 = c.per100.kcal ?: return@mapNotNull null
@@ -177,6 +189,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
                 effect = effectText(delta, primary = n),
                 changeText = "${worst.name} → ${replacement.name}" + if (replacement.priority == 1) " (por comprar)" else "",
                 result = result,
+                foodId = replacement.id,
             )
         }
 
@@ -206,7 +219,24 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
 
     companion object {
         const val MIN_G = 30.0
-        const val MAX_G = 250.0
+
+        /**
+         * Porção máxima razoável (g), estimada pelos valores por 100 g: quanto mais calórico, menor.
+         * São limites aproximados para a app não propor quantidades que ninguém come.
+         */
+        fun maxPortion(per100: Nutrients): Double {
+            val kcal = per100.kcal ?: return 100.0
+            return when {
+                kcal >= 700 -> 10.0                                        // azeite, manteiga
+                kcal >= 430 || (per100.sugars ?: 0.0) >= 40 -> 30.0        // creme de barrar, bolachas, frutos secos, mel
+                kcal >= 300 && (per100.fat ?: 0.0) >= 20 -> 40.0           // queijo, enchidos
+                kcal >= 300 -> 80.0                                        // massa e arroz crus, aveia
+                kcal >= 220 -> 100.0                                       // pão
+                kcal >= 150 -> 200.0                                       // carne e peixe
+                kcal < 30 -> 100.0                                         // alface, tomate, espinafres: leves, mas volumosos
+                else -> 250.0                                              // fruta, legumes, leite, cereais cozidos
+            }
+        }
 
         private fun roundDown10(v: Double) = floor(v / 10) * 10
 

@@ -21,6 +21,7 @@ import pt.umaia.nutridespensa.data.Sex
 import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.data.Targets
+import pt.umaia.nutridespensa.ui.MessageText
 import pt.umaia.nutridespensa.ui.screens.shoppingLines
 
 class GoalCalculatorTest {
@@ -199,6 +200,26 @@ class AnalyzerAndSuggestionTest {
         assertEquals("Fiambre → Peito de peru, fatiado", replace!!.title)
     }
 
+    @Test fun suggestedPortionsAreRealistic() {
+        val nutella = Nutrients(539.0, 30.9, 10.6, 57.5, 56.3, 0.0, 6.3, 0.107)
+        assertEquals(30.0, SuggestionEngine.maxPortion(nutella), 0.0)
+        assertEquals(10.0, SuggestionEngine.maxPortion(Nutrients(899.0, 99.9, 14.0, 0.0, 0.0, 0.0, 0.0, 0.0)), 0.0)  // azeite
+        assertEquals(80.0, SuggestionEngine.maxPortion(Nutrients(359.0, 1.8, 0.4, 71.0, 3.0, 2.9, 13.0, 0.0)), 0.0)  // massa crua
+        assertEquals(250.0, SuggestionEngine.maxPortion(Nutrients(55.0, 0.2, 0.0, 12.0, 11.0, 2.0, 0.3, 0.0)), 0.0)  // maçã
+        assertEquals(100.0, SuggestionEngine.maxPortion(Nutrients(15.0, 0.2, 0.0, 1.5, 1.2, 1.5, 1.3, 0.0)), 0.0)  // alface
+
+        val p = Product("nutella", "Nutella", per100 = nutella, source = Source.OFF, stock = Stock.HAVE)
+        val engine = SuggestionEngine(FoodCatalog(mapOf(p.id to p), generic), targets)
+        val rice = DietItem(ItemOrigin.INSA, "arroz", "Arroz branco, cozido", 100.0)
+        val s = engine.suggest(diet(rice))
+        val grams = s.flatMap { it.result.allItems }.filter { it.refId == "nutella" }.map { it.grams }
+        assertTrue(grams.isNotEmpty() && grams.all { it <= 30.0 })
+        // Não propõe o mesmo alimento duas vezes, nem quando a dieta já tem uma porção dele.
+        assertEquals(s.mapNotNull { it.foodId }.distinct(), s.mapNotNull { it.foodId })
+        val full = engine.suggest(diet(rice, DietItem(ItemOrigin.PANTRY, "nutella", "Nutella", 30.0)))
+        assertTrue(full.none { it.foodId == "nutella" })
+    }
+
     @Test fun ignoredSuggestionsAreNotRepeated() {
         val d = diet(DietItem(ItemOrigin.INSA, "arroz", "Arroz branco, cozido", 300.0))
         val engine = SuggestionEngine(catalog, targets)
@@ -326,5 +347,30 @@ class StockRulesTest {
         assertEquals(setOf("more", "missing"), lines.keys)
         assertEquals(80.0, lines.getValue("missing").grams, 0.0)
         assertEquals(0.0, lines.getValue("more").grams, 0.0)
+    }
+}
+
+class MessageTextTest {
+
+    private fun product(name: String) = Product(name, name, per100 = Nutrients(), source = Source.MANUAL, stock = Stock.HAVE)
+
+    @Test fun saysWhereTheProductWasSaved() {
+        assertEquals("«Atum» guardado na despensa", MessageText.saved("Atum", Stock.HAVE, editing = false))
+        assertEquals("«Atum» guardado na lista de compras", MessageText.saved("Atum", Stock.TO_BUY, editing = false))
+        assertEquals("Alterações guardadas em «Atum»", MessageText.saved("Atum", Stock.HAVE, editing = true))
+        assertEquals("«Atum» passou para a lista de compras", MessageText.ranOut("Atum"))
+    }
+
+    @Test fun countsDeletedProductsAndShortensLongNames() {
+        assertEquals("«Atum» apagado", MessageText.deleted(listOf(product("Atum"))))
+        assertEquals("«Atum» removido da dieta", MessageText.removed("Atum"))
+        assertEquals("2 produtos apagados", MessageText.deleted(listOf(product("Atum"), product("Arroz"))))
+        assertEquals("«" + "a".repeat(39) + "…» apagado", MessageText.deleted(listOf(product("a".repeat(80)))))
+    }
+
+    @Test fun shoppingDoneSeparatesProductsFromManualItems() {
+        assertEquals("1 produto passou para a despensa", MessageText.shoppingDone(1, 0))
+        assertEquals("2 produtos passaram para a despensa. 1 item à mão saiu da lista", MessageText.shoppingDone(2, 1))
+        assertEquals("3 itens à mão saíram da lista", MessageText.shoppingDone(0, 3))
     }
 }

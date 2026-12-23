@@ -95,6 +95,7 @@ fun ShoppingScreen(
     val byId = products.associateBy { it.id }
     val lines = shoppingLines(diets, byId)
     var removing by remember { mutableStateOf<Product?>(null) }
+    var deletingManual by remember { mutableStateOf<ManualShoppingItem?>(null) }
     var adding by remember { mutableStateOf(false) }
     val total = lines.size + manual.size
     val checkedCount = lines.count { it.product.inCart } + manual.count { it.checked }
@@ -141,7 +142,7 @@ fun ShoppingScreen(
                 val p = l.product
                 Line(p.inCart, { onCheck(p, it) }, p.name,
                     toBuyText(p) +
-                        (if (l.grams > 0) " · as dietas pedem ${fmt(l.grams, 0)} g" + (if (l.diets > 1) " (${l.diets} dias)" else "") else "") +
+                        (if (l.grams > 0) " · as dietas pedem ${fmt(l.grams, 0)} g" + (if (l.diets > 1) " (${l.diets} dietas)" else "") else "") +
                         (if (p.stock == Stock.HAVE) " · já tens ${p.quantity} em casa" else "")) {
                     IconButton(onClick = { onEdit(p) }) { Icon(Icons.Filled.Edit, "Editar ${p.name}", tint = Nd.Muted) }
                     IconButton(onClick = { removing = p }) { Icon(Icons.Filled.Delete, "Tirar ${p.name} da lista", tint = Nd.Muted) }
@@ -149,7 +150,7 @@ fun ShoppingScreen(
             }
             items(manual, key = { "m" + it.id }) { m ->
                 Line(m.checked, { onCheckManual(m, it) }, m.name, "Item à mão") {
-                    IconButton(onClick = { onDeleteManual(m) }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}", tint = Nd.Muted) }
+                    IconButton(onClick = { deletingManual = m }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}", tint = Nd.Muted) }
                 }
             }
             item {
@@ -158,7 +159,7 @@ fun ShoppingScreen(
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             InfoBox {
-                Text("Marca o que já compraste. Com «Compras feitas», os produtos marcados passam para «Tenho» na despensa.",
+                Text("Marca o que já compraste. Com «Compras feitas», os produtos marcados passam para a despensa.",
                     style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             }
             SecondaryButton(
@@ -192,6 +193,15 @@ fun ShoppingScreen(
             },
             confirmButton = { TextButton(onClick = { removing = null; onRemove(p) }) { Text("Tirar") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
+        )
+    }
+    deletingManual?.let { m ->
+        AlertDialog(
+            onDismissRequest = { deletingManual = null },
+            title = { Text("Apagar «${m.name}»?") },
+            text = { Text("Sai da lista de compras.") },
+            confirmButton = { TextButton(onClick = { deletingManual = null; onDeleteManual(m) }) { Text("Apagar", color = Nd.Orange) } },
+            dismissButton = { TextButton(onClick = { deletingManual = null }) { Text("Cancelar") } },
         )
     }
     if (adding) NameDialog("Item à mão", "", onDismiss = { adding = false }) { adding = false; onAddManual(it) }

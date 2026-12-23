@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -27,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -34,6 +34,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import pt.umaia.nutridespensa.R
 import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.domain.SuggestionEngine
@@ -75,13 +76,13 @@ object Routes {
     fun confirm(fromCapture: Boolean) = "confirm/$fromCapture"
 }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+private data class Tab(val route: String, val label: String, val icon: @Composable () -> ImageVector)
 
 private val tabs = listOf(
-    Tab(Routes.HOME, "Início", Icons.Filled.Home),
-    Tab(Routes.PANTRY, "Despensa", Icons.Filled.ShoppingCart),
-    Tab(Routes.DAYS, "Dia", Icons.Filled.DateRange),
-    Tab(Routes.SHOPPING, "Lista", Icons.AutoMirrored.Filled.List),
+    Tab(Routes.HOME, "Início", { Icons.Filled.Home }),
+    Tab(Routes.PANTRY, "Despensa", { ImageVector.vectorResource(R.drawable.ic_pantry) }),
+    Tab(Routes.DAYS, "Dieta", { Icons.Filled.DateRange }),
+    Tab(Routes.SHOPPING, "Lista", { Icons.Filled.ShoppingCart }),
 )
 
 /** Ecrãs onde aparece a barra inferior, e a que separador pertencem. */
@@ -144,6 +145,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val currentTab = tabFor(entry?.destination?.route)
+    val messages = rememberMessages()
 
     val doc = s.doc!!
     val targets = doc.targets!!
@@ -158,7 +160,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     val pending by vm.pendingWrites.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
-        NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.weight(1f)) {
+        Box(Modifier.weight(1f)) {
+        NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.fillMaxSize()) {
 
             composable(Routes.HOME) {
                 HomeScreen(
@@ -168,7 +171,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     onBuildDay = {
                         val d = activeDiet
                         if (d != null) nav.navigate(Routes.day(d.id))
-                        else vm.createDiet("Dia 1")?.let { nav.navigate(Routes.day(it)) }
+                        else vm.createDiet("Dieta 1")?.let { nav.navigate(Routes.day(it)) }
                     },
                     onReadLabel = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onBarcode = { nav.navigate(Routes.capture(CaptureMode.BARCODE)) },
@@ -232,7 +235,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         else nav.navigate(Routes.capture(CaptureMode.LABEL, draft.stock)) { popUpTo(Routes.CONFIRM) { inclusive = true } }
                     },
                     onSave = {
-                        vm.saveDraft()
+                        if (vm.saveDraft() != null) messages.show(MessageText.saved(draft.name, draft.stock, draft.editingId != null))
                         nav.popBackStack()
                         if (fromCapture) nav.popBackStack()
                     },
@@ -244,8 +247,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     products = products.filter { it.stock == Stock.HAVE },
                     onAdd = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
-                    onRanOut = { p -> vm.markRanOut(p) },
-                    onDelete = { p -> vm.deleteProduct(p.id) },
+                    onRanOut = { p -> vm.markRanOut(p); messages.show(MessageText.ranOut(p.name)) },
+                    onDelete = { p -> vm.deleteProduct(p.id); messages.showDeleted(p) { vm.restoreProduct(it) } },
                 )
             }
 
@@ -265,6 +268,11 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     diet = diet, targets = targets, catalog = catalog, generic = vm.generic, online = online,
                     onBack = { nav.popBackStack() },
                     onSave = { vm.saveDiet(it) },
+                    onRemoveItem = { mi, ii ->
+                        val item = diet.meals[mi].items[ii]
+                        vm.updateItem(diet, mi, ii, null)
+                        messages.showRemoved(item.name) { vm.restoreItem(diet.id, mi, ii, item) }
+                    },
                     onAnalyze = { nav.navigate(Routes.analysis(diet.id)) },
                     onNewProductToBuy = { barcode ->
                         if (barcode) nav.navigate(Routes.capture(CaptureMode.BARCODE, Stock.TO_BUY))
@@ -278,6 +286,10 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 if (diet == null) Loading()
                 else AnalysisScreen(
                     diet = diet, targets = targets, catalog = catalog,
+                    suggestionCount = remember(diet, targets, catalog, suggestionSession) {
+                        val ss = vm.sessionFor(diet)
+                        SuggestionEngine(catalog, targets).suggest(ss.working, ss.ignored).size
+                    },
                     onBack = { nav.popBackStack() },
                     onSuggestions = { vm.openSuggestions(diet); nav.navigate(Routes.SUGGESTIONS) },
                     onCompare = { vm.openSuggestions(diet); nav.navigate(Routes.COMPARE) },
@@ -317,12 +329,16 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     onCheck = { p, c -> vm.setInCart(p, c) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
                     onRemove = { p -> vm.removeFromList(p) },
-                    onFinish = { vm.finishShopping() },
+                    onFinish = { vm.finishShopping()?.let(messages::show) },
                     onAddManual = { vm.addShoppingItem(it) },
                     onCheckManual = { m, c -> vm.setShoppingChecked(m.id, c) },
                     onDeleteManual = { m -> vm.deleteShoppingItem(m.id) },
                 )
             }
+        }
+        // Nestes ecrãs há um botão em baixo: a mensagem fica por cima dele, para não o tapar.
+        val raised = entry?.destination?.route in setOf(Routes.PANTRY, Routes.DAYS, Routes.DAY)
+        MessageHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (raised) 76.dp else 0.dp))
         }
 
         if (currentTab != null) {
@@ -333,7 +349,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     NavigationBarItem(
                         selected = on,
                         onClick = { goToTab(nav, t.route) },
-                        icon = { Icon(t.icon, contentDescription = null) },
+                        icon = { Icon(t.icon(), contentDescription = null) },
                         label = { Text(t.label, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Nd.GreenDark, selectedTextColor = Nd.GreenDark, indicatorColor = Nd.GreenSoft,

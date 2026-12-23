@@ -117,7 +117,7 @@ object StockRules {
                     " Somámos 1 unidade: de ${p.quantity} para $n.")
         }
         // Estava por comprar e agora chegou a casa: as unidades são as mesmas.
-        else -> Merge(bought(p), "Este produto estava por comprar. Passa a «Tenho».")
+        else -> Merge(bought(p), "Este produto estava por comprar. Passa para a despensa.")
     }
 
     /** O mesmo código pode vir com ou sem zeros à esquerda (UPC-A tem 12 números, EAN-13 tem 13). */

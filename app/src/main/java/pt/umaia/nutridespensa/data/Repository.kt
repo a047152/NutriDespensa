@@ -209,7 +209,7 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
         } ?: emptyList()
         Diet(
             id = s.id,
-            name = s.getString("name") ?: "Dia",
+            name = s.getString("name") ?: "Dieta",
             meals = meals,
             updatedAt = s.getLong("updatedAt") ?: 0L,
             pendingSync = s.metadata.hasPendingWrites(),

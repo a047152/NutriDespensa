@@ -59,6 +59,7 @@ fun AnalysisScreen(
     diet: Diet,
     targets: Targets,
     catalog: FoodCatalog,
+    suggestionCount: Int,
     onBack: () -> Unit,
     onSuggestions: () -> Unit,
     onCompare: () -> Unit,
@@ -68,9 +69,9 @@ fun AnalysisScreen(
     val problems = checks.count { it.status != Status.OK }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Análise do dia", onBack = onBack)
+        AppTopBar("Análise da dieta", onBack = onBack)
         if (diet.isEmpty) {
-            EmptyState("O dia está vazio. Adiciona alimentos antes de analisar.") { PrimaryButton("Voltar ao dia", onBack) }
+            EmptyState("A dieta está vazia. Adiciona alimentos antes de analisar.") { PrimaryButton("Voltar à dieta", onBack) }
             return@Column
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -112,11 +113,14 @@ fun AnalysisScreen(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Disclaimer()
             if (problems == 0) {
-                Text("Este dia cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
+                Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
                 PrimaryButton("Guardar dieta", onCompare, Modifier.fillMaxWidth())
             } else {
-                val n = problems.coerceAtMost(3)
-                PrimaryButton("Ver ${if (n == 1) "sugestão" else "$n sugestões"}", onSuggestions, Modifier.fillMaxWidth())
+                PrimaryButton(when (suggestionCount) {
+                    0 -> "Ver sugestões"
+                    1 -> "Ver 1 sugestão"
+                    else -> "Ver $suggestionCount sugestões"
+                }, onSuggestions, Modifier.fillMaxWidth())
             }
         }
     }
@@ -150,10 +154,10 @@ fun SuggestionsScreen(
 
             if (suggestions.isEmpty()) {
                 InfoBox {
-                    if (checks.all { it.status == Status.OK }) Text("Este dia cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
+                    if (checks.all { it.status == Status.OK }) Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
                     else {
                         Text("Não encontrei alternativa na despensa.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
-                        Text("Procura na tabela INSA ao montar o dia, ou lê o rótulo de um produto novo.",
+                        Text("Procura na tabela INSA ao montar a dieta, ou lê o rótulo de um produto novo.",
                             style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                         SecondaryButton("Procurar na tabela INSA", onOpenDay, Modifier.fillMaxWidth())
                     }

@@ -57,7 +57,7 @@ data class Nutrients(
 
 enum class Nutrient(val key: String, val label: String, val unit: String) {
     KCAL("kcal", "Energia", "kcal"),
-    FAT("fat", "Lípidos", "g"),
+    FAT("fat", "Gordura", "g"),
     SATURATES("saturates", "Saturados", "g"),
     CARBS("carbs", "Hidratos", "g"),
     SUGARS("sugars", "Açúcares", "g"),

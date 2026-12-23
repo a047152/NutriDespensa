@@ -244,6 +244,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun markRanOut(p: Product) = repo?.saveStock(StockRules.ranOut(p))
     fun deleteProduct(id: String) = repo?.deleteProduct(id)
+    /** Anular: volta a gravar o produto tal como estava, com o mesmo id (as dietas que o usam continuam certas). */
+    fun restoreProduct(p: Product) = repo?.saveProduct(p)
 
     // ---------------- Dietas (09) ----------------
 
@@ -273,6 +275,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         })
     )
 
+    /** Anular: volta a pôr o alimento na refeição de onde saiu. */
+    fun restoreItem(dietId: String, mealIdx: Int, itemIdx: Int, item: DietItem) {
+        val diet = diets.value.firstOrNull { it.id == dietId } ?: return
+        saveDiet(diet.copy(meals = diet.meals.mapIndexed { i, m ->
+            if (i != mealIdx) m else m.copy(items = m.items.toMutableList().apply { add(itemIdx.coerceAtMost(size), item) })
+        }))
+    }
+
     // ---------------- Sugestões e comparação (11, 12) ----------------
 
     private val _suggestionSession = MutableStateFlow<SuggestionSession?>(null)
@@ -280,10 +290,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Começa (ou continua) uma sessão de sugestões para a dieta indicada. */
     fun openSuggestions(diet: Diet) {
+        _suggestionSession.value = sessionFor(diet)
+    }
+
+    /** A sessão que [openSuggestions] usaria para esta dieta, sem a abrir. */
+    fun sessionFor(diet: Diet): SuggestionSession {
         val s = _suggestionSession.value
-        // Recomeça se for outro dia, ou se o dia mudou entretanto e ainda não havia alterações aplicadas.
+        // Recomeça se for outra dieta, ou se ela mudou entretanto e ainda não havia alterações aplicadas.
         val changedMeanwhile = s != null && !s.hasChanges && (s.original.meals != diet.meals || s.original.name != diet.name)
-        if (s == null || s.original.id != diet.id || changedMeanwhile) _suggestionSession.value = SuggestionSession(diet, diet)
+        return if (s == null || s.original.id != diet.id || changedMeanwhile) SuggestionSession(diet, diet) else s
     }
 
     fun suggestions(): List<Suggestion> {
@@ -322,11 +337,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun addShoppingItem(name: String) = repo?.addShoppingItem(name)
     fun setInCart(p: Product, on: Boolean) = repo?.saveStock(p.copy(inCart = on))
 
-    /** «Compras feitas»: os produtos marcados passam a «Tenho» e os itens à mão marcados saem da lista. */
-    fun finishShopping() {
-        val r = repo ?: return
-        StockRules.finishShopping(products.value).forEach(r::saveStock)
-        manualShopping.value.filter { it.checked }.forEach { r.deleteShoppingItem(it.id) }
+    /** «Compras feitas»: os produtos marcados passam a «Tenho» e os itens à mão marcados saem da lista. Devolve a mensagem a mostrar. */
+    fun finishShopping(): String? {
+        val r = repo ?: return null
+        val bought = StockRules.finishShopping(products.value)
+        val manual = manualShopping.value.filter { it.checked }
+        bought.forEach(r::saveStock)
+        manual.forEach { r.deleteShoppingItem(it.id) }
+        return MessageText.shoppingDone(bought.size, manual.size).ifEmpty { null }
     }
 
     /** Tira da lista. Se já houver em casa, o produto continua na despensa. */
