@@ -37,6 +37,8 @@ import pt.umaia.nutridespensa.data.UserDoc
 import pt.umaia.nutridespensa.domain.FieldIssue
 import pt.umaia.nutridespensa.domain.FoodCatalog
 import pt.umaia.nutridespensa.domain.NutrientValidator
+import pt.umaia.nutridespensa.domain.PackageSize
+import pt.umaia.nutridespensa.domain.StockRules
 import pt.umaia.nutridespensa.domain.Suggestion
 import pt.umaia.nutridespensa.domain.SuggestionEngine
 
@@ -49,6 +51,20 @@ data class ProductDraft(
     val values: Nutrients = Nutrients(),
     val source: Source = Source.MANUAL,
     val stock: Stock = Stock.HAVE,
+    /** Conteúdo de uma embalagem (g ou ml) e número de embalagens iguais. */
+    val packageAmount: Double? = null,
+    val packageUnit: String = "g",
+    val quantity: Int = 1,
+    /** Só com «Já tenho»: embalagens a comprar além das que há em casa. */
+    val extraToBuy: Int = 0,
+    val inCart: Boolean = false,
+    /** true enquanto o peso for o que a app detetou (rótulo ou Open Food Facts). */
+    val packageDetected: Boolean = false,
+    /** Aviso quando o código lido já existia na despensa. */
+    val repeatedNote: String? = null,
+    /** Produto como estava antes de o ler outra vez, e para onde vai a nova unidade. */
+    val repeatedOf: Product? = null,
+    val addingTo: Stock = Stock.HAVE,
     /** Campos marcados na leitura (não lidos ou suspeitos) que o utilizador ainda tem de confirmar. */
     val issues: Map<Nutrient, FieldIssue> = emptyMap(),
     val confirmed: Set<Nutrient> = emptySet(),
@@ -56,6 +72,13 @@ data class ProductDraft(
     val readMillis: Long? = null,
     val engine: String? = null,
 )
+
+/** Refaz as contas a partir do produto original: a nova unidade vai para «Tenho» ou para «Por comprar». */
+fun ProductDraft.addAgainTo(stock: Stock): ProductDraft {
+    val m = StockRules.addAgain(repeatedOf ?: return this, stock)
+    return copy(stock = m.product.stock, quantity = m.product.quantity, extraToBuy = m.product.extraToBuy,
+        repeatedNote = m.note, addingTo = stock)
+}
 
 /** Cópia de trabalho do dia enquanto se aplicam sugestões (ecrãs 11 → 12). */
 data class SuggestionSession(
@@ -166,16 +189,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _draft = MutableStateFlow(ProductDraft())
     val draft = _draft.asStateFlow()
 
-    fun startManual(stock: Stock) {
-        _draft.value = ProductDraft(stock = stock, source = Source.MANUAL)
+    fun startManual(stock: Stock, barcode: String? = null) {
+        _draft.value = ProductDraft(stock = stock, source = Source.MANUAL, barcode = barcode)
+    }
+
+    /**
+     * Se o código já estiver na despensa, abre esse produto com mais uma unidade em vez de criar outro.
+     * Só fica gravado quando o utilizador carregar em Guardar. Não precisa de rede.
+     */
+    fun startFromKnownBarcode(code: String, stock: Stock): Boolean {
+        val p = products.value.firstOrNull { StockRules.sameBarcode(it.barcode, code) } ?: return false
+        startEdit(p)
+        updateDraft { it.copy(repeatedOf = p).addAgainTo(stock) }
+        return true
     }
 
     fun startFromReading(values: Nutrients, source: Source, stock: Stock, perPortion: Boolean, millis: Long?, engine: String?,
-                         name: String = "", brand: String? = null, barcode: String? = null) {
+                         name: String = "", brand: String? = null, barcode: String? = null, packageSize: PackageSize? = null) {
         _draft.value = ProductDraft(
             name = name, brand = brand, barcode = barcode, values = values, source = source, stock = stock,
             issues = NutrientValidator.issues(values), perPortionWarning = perPortion,
             readMillis = millis, engine = engine,
+            packageAmount = packageSize?.amount, packageUnit = packageSize?.unit ?: "g", packageDetected = packageSize != null,
         )
     }
 
@@ -183,6 +218,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _draft.value = ProductDraft(
             editingId = p.id, name = p.name, brand = p.brand, barcode = p.barcode,
             values = p.per100, source = p.source, stock = p.stock,
+            packageAmount = p.packageAmount, packageUnit = p.packageUnit, quantity = p.quantity, extraToBuy = p.extraToBuy, inCart = p.inCart,
         )
     }
 
@@ -197,12 +233,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Product(
                 id = id, name = d.name.trim(), brand = d.brand?.trim()?.ifBlank { null }, barcode = d.barcode,
                 per100 = d.values, source = d.source, stock = d.stock,
+                packageAmount = d.packageAmount, packageUnit = d.packageUnit, quantity = d.quantity,
+                extraToBuy = if (d.stock == Stock.HAVE) d.extraToBuy else 0,
+                // Mantém a marca da lista, exceto se já não há nada a comprar ou se foi lido outra vez.
+                inCart = d.inCart && d.repeatedOf == null && (d.stock == Stock.TO_BUY || d.extraToBuy > 0),
             )
         )
         return id
     }
 
-    fun setStock(id: String, stock: Stock) = repo?.setStock(id, stock)
+    fun markRanOut(p: Product) = repo?.saveStock(StockRules.ranOut(p))
     fun deleteProduct(id: String) = repo?.deleteProduct(id)
 
     // ---------------- Dietas (09) ----------------
@@ -280,6 +320,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- Lista de compras (13) ----------------
 
     fun addShoppingItem(name: String) = repo?.addShoppingItem(name)
+    fun setInCart(p: Product, on: Boolean) = repo?.saveStock(p.copy(inCart = on))
+
+    /** «Compras feitas»: os produtos marcados passam a «Tenho» e os itens à mão marcados saem da lista. */
+    fun finishShopping() {
+        val r = repo ?: return
+        StockRules.finishShopping(products.value).forEach(r::saveStock)
+        manualShopping.value.filter { it.checked }.forEach { r.deleteShoppingItem(it.id) }
+    }
+
+    /** Tira da lista. Se já houver em casa, o produto continua na despensa. */
+    fun removeFromList(p: Product) {
+        if (p.stock == Stock.HAVE) repo?.saveStock(p.copy(extraToBuy = 0, inCart = false)) else repo?.deleteProduct(p.id)
+    }
+
     fun setShoppingChecked(id: String, checked: Boolean) = repo?.setShoppingChecked(id, checked)
     fun deleteShoppingItem(id: String) = repo?.deleteShoppingItem(id)
 

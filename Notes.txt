@@ -1,0 +1,13 @@
+Como testar os unit tests
+
+Pelo PowerShell, na pasta do projeto
+Todos os testes do domínio:
+
+.\gradlew :app:testDebugUnitTest --tests "pt.umaia.nutridespensa.domain.*"
+Só uma classe:
+
+.\gradlew :app:testDebugUnitTest --tests "pt.umaia.nutridespensa.domain.GoalCalculatorTest"
+
+No fim, abre o relatório para ver os resultados de cada teste:
+
+start app\build\reports\tests\testDebugUnitTest\index.html

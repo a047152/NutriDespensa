@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -36,12 +38,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import pt.umaia.nutridespensa.data.ItemOrigin
@@ -74,6 +79,10 @@ fun fmtInput(v: Double, decimals: Int = 2): String {
 fun fmtUnit(v: Double, unit: String) = fmt(v, if (unit == "kcal" || kotlin.math.abs(v) >= 10) 0 else 1)
 
 fun fmtNutrient(n: Nutrient, v: Double) = if (n == Nutrient.KCAL) "${fmt(v, 0)} kcal" else "${fmt(v)} g"
+
+/** Peso ou volume: "500 g", "1,5 kg", "750 ml", "1,5 L". */
+fun fmtAmount(v: Double, unit: String): String =
+    if (v >= 1000) "${fmt(v / 1000, 2)} ${if (unit == "ml") "L" else "kg"}" else "${fmt(v)} $unit"
 
 /** Converte texto escrito pelo utilizador ("6,2" ou "6.2") em número. */
 fun parseNum(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()
@@ -190,9 +199,9 @@ fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 
 /** Ligação em texto verde (ex.: «Esqueci-me da palavra-passe»). */
 @Composable
-fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Nd.GreenDark) {
     TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
-        Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.GreenDark)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color)
     }
 }
 
@@ -264,6 +273,28 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) Nd.GreenDark else Nd.Text)
+    }
+}
+
+/** Contador «−  2  +» para o número de embalagens. */
+@Composable
+fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange = 1..99) {
+    @Composable
+    fun Step(symbol: String, description: String, target: Int) {
+        val on = target in range
+        Box(
+            Modifier.size(48.dp).clip(RoundedCornerShape(50))
+                .border(1.5.dp, if (on) Nd.Green else Nd.Border, RoundedCornerShape(50))
+                .clickable(enabled = on) { onChange(target) }
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) { Text(symbol, style = MaterialTheme.typography.titleMedium, color = if (on) Nd.GreenDark else Nd.Border) }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Step("−", "Menos uma unidade", value - 1)
+        Text("$value", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, textAlign = TextAlign.Center,
+            modifier = Modifier.width(32.dp))
+        Step("+", "Mais uma unidade", value + 1)
     }
 }
 

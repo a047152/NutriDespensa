@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.Field
+import pt.umaia.nutridespensa.domain.BarcodeValidator
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -93,9 +97,12 @@ fun CaptureScreen(
     initialMode: CaptureMode,
     online: Boolean,
     onBack: () -> Unit,
-    onLabelRead: (LabelReading) -> Unit,
+    /** Devolve true se o código já existir na despensa (e nesse caso já abriu o produto). */
+    onKnownBarcode: (String) -> Boolean,
+    /** O 2.º valor é o código lido antes, se não foi encontrado no Open Food Facts. */
+    onLabelRead: (LabelReading, String?) -> Unit,
     onBarcodeFound: (barcode: String, found: OpenFoodFacts.Lookup.Found, millis: Long) -> Unit,
-    onManual: () -> Unit,
+    onManual: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -114,6 +121,9 @@ fun CaptureScreen(
     }
     LaunchedEffect(Unit) { if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA) }
 
+    // Código que não deu resultado: fica guardado com o produto, para o reconhecer da próxima vez.
+    var pendingBarcode by remember { mutableStateOf<String?>(null) }
+    val currentOnKnown by rememberUpdatedState(onKnownBarcode)
     val currentOnLabel by rememberUpdatedState(onLabelRead)
     val currentOnBarcode by rememberUpdatedState(onBarcodeFound)
     val currentOnline by rememberUpdatedState(online)
@@ -124,7 +134,7 @@ fun CaptureScreen(
         scope.launch {
             try {
                 val reading = MlKitLabelReader.read(image)
-                currentOnLabel(reading)
+                currentOnLabel(reading, pendingBarcode)
             } catch (e: Exception) {
                 Log.w("NutriOCR", "falha na leitura", e)
                 message = "Não foi possível ler o rótulo. Tenta outra vez ou introduz os valores à mão."
@@ -144,6 +154,41 @@ fun CaptureScreen(
     val controller = remember { LifecycleCameraController(context) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val handlingBarcode = remember { AtomicBoolean(false) }
+    // Escrever o código à mão, quando a câmara não o consegue ler.
+    var typing by remember { mutableStateOf(false) }
+    val currentTyping by rememberUpdatedState(typing)
+
+    /** Procura o código (lido pela câmara ou escrito à mão) no Open Food Facts. */
+    fun lookupBarcode(code: String) {
+        if (!handlingBarcode.compareAndSet(false, true)) return
+        // Já existe na despensa: soma a esse produto (o ecrã muda, por isso não se lê mais nada).
+        if (currentOnKnown(code)) return
+        pendingBarcode = code
+        scope.launch {
+            if (!currentOnline) {
+                offlineBarcode = true
+                handlingBarcode.set(false)
+                mode = CaptureMode.LABEL
+                return@launch
+            }
+            busy = true; message = null
+            val start = System.currentTimeMillis()
+            val r = OpenFoodFacts.lookup(code)
+            val ms = System.currentTimeMillis() - start
+            Log.i("NutriOFF", "código $code → $r em $ms ms")
+            busy = false
+            when (r) {
+                is OpenFoodFacts.Lookup.Found -> currentOnBarcode(code, r, ms)
+                OpenFoodFacts.Lookup.NotFound -> {
+                    message = "Código $code não encontrado no Open Food Facts. Fotografa o rótulo."
+                    mode = CaptureMode.LABEL
+                }
+                OpenFoodFacts.Lookup.NoNetwork -> { offlineBarcode = true; mode = CaptureMode.LABEL }
+                is OpenFoodFacts.Lookup.Error -> message = r.message
+            }
+            handlingBarcode.set(false)
+        }
+    }
 
     DisposableEffect(hasPermission) {
         if (hasPermission) {
@@ -157,32 +202,7 @@ fun CaptureScreen(
                 BarcodeReader.scanner.process(input)
                     .addOnSuccessListener { codes ->
                         val code = codes.firstOrNull()?.rawValue
-                        if (code != null && handlingBarcode.compareAndSet(false, true)) {
-                            scope.launch {
-                                if (!currentOnline) {
-                                    offlineBarcode = true
-                                    handlingBarcode.set(false)
-                                    mode = CaptureMode.LABEL
-                                    return@launch
-                                }
-                                busy = true; message = null
-                                val start = System.currentTimeMillis()
-                                val r = OpenFoodFacts.lookup(code)
-                                val ms = System.currentTimeMillis() - start
-                                Log.i("NutriOFF", "código $code → $r em $ms ms")
-                                busy = false
-                                when (r) {
-                                    is OpenFoodFacts.Lookup.Found -> currentOnBarcode(code, r, ms)
-                                    OpenFoodFacts.Lookup.NotFound -> {
-                                        message = "Código $code não encontrado no Open Food Facts. Fotografa o rótulo."
-                                        mode = CaptureMode.LABEL
-                                    }
-                                    OpenFoodFacts.Lookup.NoNetwork -> { offlineBarcode = true; mode = CaptureMode.LABEL }
-                                    is OpenFoodFacts.Lookup.Error -> message = r.message
-                                }
-                                handlingBarcode.set(false)
-                            }
-                        }
+                        if (code != null && !currentTyping) lookupBarcode(code)
                     }
                     .addOnCompleteListener { proxy.close() }
             }
@@ -219,7 +239,7 @@ fun CaptureScreen(
                 val on = mode == m
                 Box(
                     Modifier.weight(1f).background(if (on) Nd.Green else Color.White)
-                        .clickable { mode = m; message = null; offlineBarcode = false }
+                        .clickable { mode = m; message = null; offlineBarcode = false; pendingBarcode = null }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -269,13 +289,13 @@ fun CaptureScreen(
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "A app precisa da câmara para ler rótulos e códigos de barras. Também podes escolher uma foto ou introduzir os valores à mão.",
+                        "A app precisa da câmara para ler rótulos e códigos de barras. Também podes escrever o código de barras ou introduzir os valores à mão.",
                         color = Color.White, style = MaterialTheme.typography.bodySmall,
                     )
                     PrimaryButton("Permitir câmara", { permissionLauncher.launch(Manifest.permission.CAMERA) })
                     if (askedOnce) LinkButton("Abrir definições", {
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                    })
+                    }, color = Color.White)
                 }
             }
         }
@@ -290,7 +310,7 @@ fun CaptureScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton("Ler rótulo", { offlineBarcode = false; mode = CaptureMode.LABEL }, Modifier.weight(1f))
-                    SecondaryButton("À mão", onManual, Modifier.weight(1f))
+                    SecondaryButton("À mão", { onManual(pendingBarcode) }, Modifier.weight(1f))
                 }
             }
         }
@@ -310,12 +330,15 @@ fun CaptureScreen(
                         .semantics { contentDescription = "Tirar foto" },
                 )
             }
+            if (mode == CaptureMode.BARCODE) SecondaryButton(
+                "Não lê? Escrever o código", { typing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = !busy,
+            )
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
-            LinkButton("Introduzir valores à mão", onManual)
+            LinkButton("Introduzir valores à mão", { onManual(pendingBarcode) })
             if (mode == CaptureMode.LABEL) LinkButton(
                 "Escolher da galeria",
                 { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -323,4 +346,32 @@ fun CaptureScreen(
             )
         }
     }
+    if (typing) BarcodeDialog(onDismiss = { typing = false }) { code -> typing = false; lookupBarcode(code) }
+}
+
+/** Escrever à mão os números que estão por baixo das barras. */
+@Composable
+private fun BarcodeDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Escrever o código de barras") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Escreve todos os números que estão por baixo das barras.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                Field(
+                    "Código de barras", code, { t -> code = t.filter { it in '0'..'9' }.take(13); error = null },
+                    placeholder = "Ex.: 5601234567890", keyboardType = KeyboardType.Number, error = error,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = code.isNotEmpty(), onClick = {
+                error = BarcodeValidator.validate(code)
+                if (error == null) onConfirm(code)
+            }) { Text("Procurar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }

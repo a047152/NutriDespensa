@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import pt.umaia.nutridespensa.domain.PackageSize
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -49,13 +50,13 @@ object GenericFoodTable {
 /** Pesquisa de produtos por código de barras na API pública do Open Food Facts. */
 object OpenFoodFacts {
     sealed interface Lookup {
-        data class Found(val name: String, val brand: String?, val per100: Nutrients) : Lookup
+        data class Found(val name: String, val brand: String?, val per100: Nutrients, val packageSize: PackageSize? = null) : Lookup
         data object NotFound : Lookup
         data object NoNetwork : Lookup
         data class Error(val message: String) : Lookup
     }
 
-    private const val FIELDS = "product_name,product_name_pt,brands,nutriments"
+    private const val FIELDS = "product_name,product_name_pt,brands,nutriments,quantity,product_quantity,product_quantity_unit"
 
     suspend fun lookup(barcode: String): Lookup = withContext(Dispatchers.IO) {
         val url = URL("https://world.openfoodfacts.org/api/v2/product/$barcode.json?fields=$FIELDS")
@@ -86,6 +87,10 @@ object OpenFoodFacts {
         val n = p.optJSONObject("nutriments") ?: JSONObject()
         fun d(k: String) = if (n.has(k) && !n.isNull(k)) n.optDouble(k).takeIf { !it.isNaN() } else null
         val name = p.optString("product_name_pt").ifBlank { p.optString("product_name") }.ifBlank { "Produto sem nome" }
+        // "quantity" é texto livre ("4 x 125 g"); "product_quantity" é o total já calculado pelo OFF.
+        val fromText = PackageSize.parse(p.optString("quantity"))
+        val total = p.optDouble("product_quantity").takeIf { !it.isNaN() && it > 0 }
+        val unit = p.optString("product_quantity_unit").takeIf { it == "g" || it == "ml" } ?: fromText?.unit
         return Lookup.Found(
             name = name,
             brand = p.optString("brands").ifBlank { null },
@@ -94,6 +99,7 @@ object OpenFoodFacts {
                 carbs = d("carbohydrates_100g"), sugars = d("sugars_100g"), fiber = d("fiber_100g"),
                 protein = d("proteins_100g"), salt = d("salt_100g"),
             ),
+            packageSize = if (total != null && unit != null) PackageSize(total, unit) else fromText,
         )
     }
 }

@@ -27,6 +27,8 @@ object LabelParser {
         /** true se o rótulo indica valores "por porção" e não encontrámos a coluna por 100 g. */
         val perPortionOnly: Boolean,
         val rawText: String,
+        /** Peso total da embalagem, se aparecer na foto. */
+        val packageSize: PackageSize? = null,
     )
 
     // Ordem importa: "saturados" e "açúcares" antes dos nomes gerais em que aparecem incluídos.
@@ -67,7 +69,7 @@ object LabelParser {
         val norm = normalize(raw)
         val per100 = Regex("100\\s*(g|ml)").containsMatchIn(norm)
         val perPortion = Regex("por\\s*(porcao|dose|unidade)|per\\s*serving").containsMatchIn(norm)
-        return Result(values, perPortionOnly = perPortion && !per100, rawText = raw)
+        return Result(values, perPortionOnly = perPortion && !per100, rawText = raw, packageSize = PackageSize.fromLabel(lines))
     }
 
     /** Versão só com texto (sem posições): cada linha procura o número na própria linha. */

@@ -6,7 +6,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import pt.umaia.nutridespensa.ui.Divider
 import pt.umaia.nutridespensa.ui.Field
-import pt.umaia.nutridespensa.ui.Pill
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.background
@@ -50,6 +51,7 @@ import pt.umaia.nutridespensa.ui.EmptyState
 import pt.umaia.nutridespensa.ui.StatusColors
 import pt.umaia.nutridespensa.ui.StockTag
 import pt.umaia.nutridespensa.ui.fmt
+import pt.umaia.nutridespensa.ui.fmtAmount
 
 fun productSubtitle(p: Product): String {
     val kcal = p.per100.kcal?.let { "${fmt(it, 0)} kcal" } ?: "? kcal"
@@ -57,19 +59,33 @@ fun productSubtitle(p: Product): String {
     return "$kcal$prot /100 g"
 }
 
-/** 08 Despensa — produtos pessoais (Tenho / Por comprar). */
+/** O que falta comprar: "2 × 500 g (1 kg)", "500 g", "2 unidades" ou "1 unidade". */
+fun toBuyText(p: Product): String =
+    productAmountText(p.copy(quantity = p.unitsToBuy)) ?: "1 unidade"
+
+/** "500 g", "3 × 500 g (1,5 kg)", "3 unidades", ou null se não houver nada a dizer. */
+fun productAmountText(p: Product): String? {
+    val one = p.packageAmount?.let { fmtAmount(it, p.packageUnit) }
+    return when {
+        one != null && p.quantity > 1 -> "${p.quantity} × $one (${fmtAmount(p.packageAmount * p.quantity, p.packageUnit)})"
+        one != null -> one
+        p.quantity > 1 -> "${p.quantity} unidades"
+        else -> null
+    }
+}
+
+/** 08 Despensa — só o que há em casa («Tenho»). O que falta comprar está na lista de compras. */
 @Composable
 fun PantryScreen(
     products: List<Product>,
     onAdd: () -> Unit,
     onEdit: (Product) -> Unit,
-    onToggleStock: (Product) -> Unit,
+    onRanOut: (Product) -> Unit,
     onDelete: (Product) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf<Stock?>(null) }
+    var ranOut by remember { mutableStateOf<Product?>(null) }
     val filtered = products
-        .filter { filter == null || it.stock == filter }
         .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) || (it.brand?.contains(query.trim(), true) ?: false) }
 
     Box(Modifier.fillMaxSize()) {
@@ -84,11 +100,8 @@ fun PantryScreen(
                 leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) },
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
             )
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Pill("Todos ${products.size}", filter == null) { filter = null }
-                Pill("Tenho ${products.count { it.stock == Stock.HAVE }}", filter == Stock.HAVE) { filter = Stock.HAVE }
-                Pill("Por comprar ${products.count { it.stock == Stock.TO_BUY }}", filter == Stock.TO_BUY) { filter = Stock.TO_BUY }
-            }
+            Text("${products.size} ${if (products.size == 1) "produto" else "produtos"}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
                 items(filtered, key = { it.id }) { p ->
                     val state = rememberSwipeToDismissBoxState()
@@ -110,13 +123,16 @@ fun PantryScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(p.name + (p.brand?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                                productAmountText(p)?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.GreenDark)
+                                }
                                 Text(
                                     productSubtitle(p) + if (p.pendingSync) " · por sincronizar" else "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (p.pendingSync) Nd.Orange else Nd.Muted,
                                 )
                             }
-                            Box(Modifier.clickable { onToggleStock(p) }) { StockTag(p.stock) }
+                            Box(Modifier.clickable { ranOut = p }) { StockTag(Stock.HAVE) }
                         }
                     }
                     Divider()
@@ -133,6 +149,15 @@ fun PantryScreen(
             icon = { Icon(Icons.Filled.Add, null) },
             text = { Text("Adicionar", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        )
+    }
+    ranOut?.let { p ->
+        AlertDialog(
+            onDismissRequest = { ranOut = null },
+            title = { Text("«${p.name}» acabou?") },
+            text = { Text("Sai da despensa e passa para a lista de compras.") },
+            confirmButton = { TextButton(onClick = { ranOut = null; onRanOut(p) }) { Text("Acabou") } },
+            dismissButton = { TextButton(onClick = { ranOut = null }) { Text("Cancelar") } },
         )
     }
 }

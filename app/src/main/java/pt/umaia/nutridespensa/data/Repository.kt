@@ -116,13 +116,19 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
                 "stock" to p.stock.name,
                 "country" to p.country,
                 "unit" to p.unit,
+                "packageAmount" to p.packageAmount,
+                "packageUnit" to p.packageUnit,
+                "quantity" to p.quantity,
+                "extraToBuy" to p.extraToBuy,
+                "inCart" to p.inCart,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
         )
     }
 
-    fun setStock(id: String, stock: Stock) {
-        products.document(id).update("stock", stock.name)
+    /** Grava só o estado e as quantidades de [p]. */
+    fun saveStock(p: Product) {
+        products.document(p.id).update(mapOf("stock" to p.stock.name, "quantity" to p.quantity, "extraToBuy" to p.extraToBuy, "inCart" to p.inCart))
     }
 
     fun deleteProduct(id: String) {
@@ -140,6 +146,12 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
             stock = runCatching { Stock.valueOf(s.getString("stock")!!) }.getOrDefault(Stock.HAVE),
             country = s.getString("country") ?: "PT",
             unit = s.getString("unit") ?: "100g",
+            // Produtos guardados antes destes campos existirem: peso desconhecido, 1 unidade.
+            packageAmount = (s.get("packageAmount") as? Number)?.toDouble(),
+            packageUnit = s.getString("packageUnit") ?: "g",
+            quantity = (s.get("quantity") as? Number)?.toInt()?.coerceAtLeast(1) ?: 1,
+            extraToBuy = (s.get("extraToBuy") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+            inCart = s.getBoolean("inCart") ?: false,
             pendingSync = s.metadata.hasPendingWrites(),
         )
     }.getOrNull()

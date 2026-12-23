@@ -153,8 +153,20 @@ data class Product(
     val stock: Stock,
     val country: String = "PT",
     val unit: String = "100g",
+    /** Conteúdo de uma embalagem, em [packageUnit] ("g" ou "ml"). Null = desconhecido. */
+    val packageAmount: Double? = null,
+    val packageUnit: String = "g",
+    /** Quantas embalagens iguais (as que se tem, ou as que faltam se estiver «Por comprar»). */
+    val quantity: Int = 1,
+    /** Só para produtos «Tenho»: quantas embalagens se quer comprar além das que já há em casa. */
+    val extraToBuy: Int = 0,
+    /** Marcado na lista de compras. Só passa a «Tenho» com «Compras feitas». */
+    val inCart: Boolean = false,
     val pendingSync: Boolean = false,
-)
+) {
+    /** Embalagens por comprar, quer o produto já exista em casa ou não. */
+    val unitsToBuy get() = if (stock == Stock.TO_BUY) quantity else extraToBuy
+}
 
 /** Alimento genérico da tabela de composição (empacotada na app). */
 data class GenericFood(

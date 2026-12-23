@@ -1,12 +1,25 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.InfoBox
+import pt.umaia.nutridespensa.ui.addAgainTo
+import pt.umaia.nutridespensa.domain.Measure
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import pt.umaia.nutridespensa.ui.Field
 import pt.umaia.nutridespensa.ui.LinkButton
 import pt.umaia.nutridespensa.ui.Pill
 import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.SectionLabel
 import pt.umaia.nutridespensa.ui.SoftTag
+import pt.umaia.nutridespensa.ui.Stepper
+import pt.umaia.nutridespensa.ui.fmtAmount
 import pt.umaia.nutridespensa.ui.WarnBox
 import pt.umaia.nutridespensa.ui.WarnText
 import pt.umaia.nutridespensa.ui.theme.Nd
@@ -75,13 +88,24 @@ fun ConfirmScreen(
             Nutrient.entries.forEach { n -> put(n, draft.values[n]?.let { fmtInput(it) } ?: "") }
         }
     }
+    var packageText by remember(draft.editingId, draft.readMillis, draft.source) {
+        mutableStateOf(draft.packageAmount?.let { fmtInput(it / Measure.forAmount(it, draft.packageUnit).factor, 5) } ?: "")
+    }
+    var measure by remember(draft.editingId, draft.readMillis, draft.source) {
+        mutableStateOf(Measure.forAmount(draft.packageAmount, draft.packageUnit))
+    }
+    fun setPackage(text: String, m: Measure) = onChange {
+        it.copy(packageAmount = parseNum(text)?.takeIf { v -> v > 0 }?.times(m.factor), packageUnit = m.base, packageDetected = false)
+    }
+    // O peso é opcional, mas se for escrito tem de ser um número válido.
+    val packageInvalid = packageText.isNotBlank() && (parseNum(packageText) ?: 0.0) <= 0
     var portion by remember { mutableStateOf("") }
     var cloudDialog by remember { mutableStateOf(false) }
     var cloudMessage by remember { mutableStateOf<String?>(null) }
 
     val pending = draft.issues.keys - draft.confirmed
     val missingRequired = NutrientValidator.required.filter { draft.values[it] == null }
-    val canSave = draft.name.isNotBlank() && pending.isEmpty() && missingRequired.isEmpty()
+    val canSave = draft.name.isNotBlank() && pending.isEmpty() && missingRequired.isEmpty() && !packageInvalid
 
     fun setValue(n: Nutrient, text: String) {
         texts[n] = text
@@ -95,6 +119,15 @@ fun ConfirmScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            draft.repeatedNote?.let {
+                InfoBox {
+                    Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = Nd.GreenDark)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Pill("Já tenho", draft.addingTo == Stock.HAVE) { onChange { d -> d.addAgainTo(Stock.HAVE) } }
+                        Pill("Por comprar", draft.addingTo == Stock.TO_BUY) { onChange { d -> d.addAgainTo(Stock.TO_BUY) } }
+                    }
+                }
+            }
             if (pending.isNotEmpty()) {
                 WarnBox {
                     WarnText(
@@ -105,7 +138,7 @@ fun ConfirmScreen(
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SoftTag("${draft.source.label} · por 100 g")
+                    SoftTag("${draft.source.label} · por 100 ${draft.packageUnit}")
                     if (draft.readMillis != null) Text(
                         "${draft.engine ?: ""} · ${draft.readMillis} ms",
                         style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
@@ -135,6 +168,36 @@ fun ConfirmScreen(
                 error = if (draft.name.isBlank()) "Falta o nome" else null)
             Field("Marca (opcional)", draft.brand ?: "", { v -> onChange { it.copy(brand = v) } })
 
+            // Peso da embalagem (detetado ou escrito) e número de embalagens iguais.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field(
+                    "Peso da embalagem (opcional)", packageText, { t -> packageText = t; setPackage(t, measure) },
+                    keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f),
+                )
+                // Mudar a medida mantém o número escrito: "1" com kg passa a ser 1 kg.
+                MeasureDropdown(measure, { m -> measure = m; setPackage(packageText, m) }, Modifier.width(110.dp))
+            }
+            if (packageInvalid) Text("Escreve um peso válido ou deixa vazio.", style = MaterialTheme.typography.labelSmall, color = Nd.Orange)
+            else if (draft.packageDetected) Text("Peso detetado. Confirma se está certo.", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (draft.stock == Stock.HAVE) "Quantos tens?" else "Quantos vais comprar?",
+                        style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
+                    draft.packageAmount?.let {
+                        Text("Total: ${fmtAmount(it * draft.quantity, draft.packageUnit)}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    }
+                }
+                Stepper(draft.quantity, { q -> onChange { it.copy(quantity = q) } })
+            }
+            // Um produto que já existe em casa também pode estar por comprar.
+            if (draft.stock == Stock.HAVE && (draft.editingId != null || draft.extraToBuy > 0)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Quantos queres comprar?", style = MaterialTheme.typography.bodyMedium, color = Nd.Ink, modifier = Modifier.weight(1f))
+                    Stepper(draft.extraToBuy, { q -> onChange { it.copy(extraToBuy = q) } }, range = 0..99)
+                }
+            }
+
+            SectionLabel("Valores por 100 ${draft.packageUnit}", Modifier.padding(top = 4.dp))
             // Grelha de 2 colunas, como no desenho.
             Nutrient.entries.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -157,9 +220,13 @@ fun ConfirmScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+            // Num produto lido outra vez, esta escolha está no aviso do topo.
+            if (draft.repeatedOf == null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                 Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
-                Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
+                Pill("Por comprar", draft.stock == Stock.TO_BUY) {
+                    // Deixa de haver em casa: as unidades passam a ser as que faltam comprar.
+                    onChange { it.copy(stock = Stock.TO_BUY, quantity = if (it.extraToBuy > 0) it.extraToBuy else it.quantity, extraToBuy = 0) }
+                }
             }
 
             if (draft.source == Source.LABEL && (pending.isNotEmpty() || draft.editingId == null)) {
@@ -178,7 +245,9 @@ fun ConfirmScreen(
             pending.isNotEmpty() -> "Guardar (falta confirmar ${pending.size})"
             missingRequired.isNotEmpty() -> "Guardar (faltam ${missingRequired.size} valores)"
             draft.name.isBlank() -> "Guardar (falta o nome)"
+            packageInvalid -> "Guardar (corrige o peso)"
             draft.editingId != null -> "Guardar alterações"
+            draft.stock == Stock.TO_BUY -> "Guardar na lista de compras"
             else -> "Guardar na despensa"
         }
         PrimaryButton(label, onSave, Modifier.fillMaxWidth().padding(16.dp), enabled = canSave)
@@ -198,4 +267,29 @@ fun ConfirmScreen(
         },
         dismissButton = { TextButton(onClick = { cloudDialog = false }) { Text("Cancelar") } },
     )
+}
+
+/** Lista de medidas do peso da embalagem: g, kg, ml, L. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MeasureDropdown(selected: Measure, onSelect: (Measure) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Medida", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+            OutlinedTextField(
+                value = selected.label, onValueChange = {}, readOnly = true, singleLine = true,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Nd.Ink),
+                shape = RoundedCornerShape(8.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Nd.Border, focusedBorderColor = Nd.Green),
+                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+            )
+            ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                Measure.entries.forEach { m ->
+                    DropdownMenuItem(text = { Text(m.label) }, onClick = { onSelect(m); open = false })
+                }
+            }
+        }
+    }
 }

@@ -206,15 +206,19 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 CaptureScreen(
                     initialMode = mode, online = online,
                     onBack = { nav.popBackStack() },
-                    onLabelRead = { r ->
-                        vm.startFromReading(r.result.values, Source.LABEL, stock, r.result.perPortionOnly, r.millis, r.engine)
+                    onKnownBarcode = { code ->
+                        vm.startFromKnownBarcode(code, stock).also { if (it) nav.navigate(Routes.confirm(true)) }
+                    },
+                    onLabelRead = { r, code ->
+                        vm.startFromReading(r.result.values, Source.LABEL, stock, r.result.perPortionOnly, r.millis, r.engine,
+                            barcode = code, packageSize = r.result.packageSize)
                         nav.navigate(Routes.confirm(true))
                     },
                     onBarcodeFound = { code, f, ms ->
-                        vm.startFromReading(f.per100, Source.OFF, stock, false, ms, "Open Food Facts", f.name, f.brand, code)
+                        vm.startFromReading(f.per100, Source.OFF, stock, false, ms, "Open Food Facts", f.name, f.brand, code, f.packageSize)
                         nav.navigate(Routes.confirm(true))
                     },
-                    onManual = { vm.startManual(stock); nav.navigate(Routes.confirm(true)) },
+                    onManual = { code -> vm.startManual(stock, code); nav.navigate(Routes.confirm(true)) },
                 )
             }
             composable(Routes.CONFIRM) { e ->
@@ -237,10 +241,10 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
 
             composable(Routes.PANTRY) {
                 PantryScreen(
-                    products = products,
+                    products = products.filter { it.stock == Stock.HAVE },
                     onAdd = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
-                    onToggleStock = { p -> vm.setStock(p.id, if (p.stock == Stock.HAVE) Stock.TO_BUY else Stock.HAVE) },
+                    onRanOut = { p -> vm.markRanOut(p) },
                     onDelete = { p -> vm.deleteProduct(p.id) },
                 )
             }
@@ -310,7 +314,10 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
             composable(Routes.SHOPPING) {
                 ShoppingScreen(
                     diets = diets, products = products, manual = manual,
-                    onBought = { p -> vm.setStock(p.id, Stock.HAVE) },
+                    onCheck = { p, c -> vm.setInCart(p, c) },
+                    onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
+                    onRemove = { p -> vm.removeFromList(p) },
+                    onFinish = { vm.finishShopping() },
                     onAddManual = { vm.addShoppingItem(it) },
                     onCheckManual = { m, c -> vm.setShoppingChecked(m.id, c) },
                     onDeleteManual = { m -> vm.deleteShoppingItem(m.id) },

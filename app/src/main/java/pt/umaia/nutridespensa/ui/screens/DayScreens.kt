@@ -337,7 +337,7 @@ private fun AddFoodSheet(
     var grams by remember { mutableStateOf("100") }
 
     val have = catalog.products.values.filter { it.stock == Stock.HAVE }.sortedBy { it.name }
-    val toBuy = catalog.products.values.filter { it.stock == Stock.TO_BUY }.sortedBy { it.name }
+    val toBuy = catalog.products.values.filter { it.unitsToBuy > 0 }.sortedBy { it.name }
     fun matches(name: String) = query.isBlank() || name.contains(query.trim(), ignoreCase = true)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color.White) {

@@ -34,7 +34,7 @@ object MlKitLabelReader {
         }.sortedWith(compareBy({ it.top }, { it.left }))
         val parsed = LabelParser.parse(lines)
         val ms = System.currentTimeMillis() - start
-        Log.i("NutriOCR", "ML Kit: ${ms} ms, ${lines.size} linhas\n--- texto ---\n${parsed.rawText}\n--- valores ---\n${parsed.values}")
+        Log.i("NutriOCR", "ML Kit: ${ms} ms, ${lines.size} linhas\n--- texto ---\n${parsed.rawText}\n--- valores ---\n${parsed.values}\npeso: ${parsed.packageSize}")
         return LabelReading(parsed, ms, "ML Kit (no telemóvel)")
     }
 }

@@ -21,6 +21,7 @@ import pt.umaia.nutridespensa.data.Sex
 import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.data.Targets
+import pt.umaia.nutridespensa.ui.screens.shoppingLines
 
 class GoalCalculatorTest {
     private val ana = Profile(age = 25, sex = Sex.FEMALE, heightCm = 165.0, weightKg = 60.0, activity = Activity.MODERATE)
@@ -204,5 +205,126 @@ class AnalyzerAndSuggestionTest {
         val first = engine.suggest(d)
         val again = engine.suggest(d, ignored = first.map { it.key }.toSet())
         assertTrue(again.none { a -> first.any { it.key == a.key } })
+    }
+}
+
+class PackageSizeTest {
+
+    private fun label(text: String) = LabelParser.parseText(text.trimIndent()).packageSize
+
+    @Test fun parsesUnitsAndMultipacks() {
+        assertEquals(PackageSize(500.0, "g"), PackageSize.parse("500 g"))
+        assertEquals(PackageSize(1500.0, "ml"), PackageSize.parse("1,5 L"))
+        assertEquals(PackageSize(330.0, "ml"), PackageSize.parse("33 cl"))
+        assertEquals(PackageSize(500.0, "g"), PackageSize.parse("4 x 125 g"))
+        assertEquals(PackageSize(1000.0, "g"), PackageSize.parse("1.000 g"))
+        assertEquals(PackageSize(1000.0, "g"), PackageSize.parse("1,000 kg"))
+        assertNull(PackageSize.parse("6 ovos"))
+    }
+
+    @Test fun readsNetWeightFromLabel() {
+        assertEquals(PackageSize(400.0, "g"), label("""
+            Declaração nutricional por 100 g
+            Lípidos 7,0 g
+            Peso líquido: 400 g
+        """))
+        assertEquals(PackageSize(80.0, "g"), label("Peso líquido\n80 g"))
+        assertEquals(PackageSize(1000.0, "g"), label("Arroz agulha\n1 kg ℮"))
+    }
+
+    @Test fun readsNetWeightBesideTheKeyword() {
+        val lines = listOf(
+            LabelParser.Line("Peso líquido", 10, 100, 130, 120),
+            LabelParser.Line("7,0 g", 400, 300, 460, 320),
+            LabelParser.Line("250 g", 140, 101, 200, 121),
+        )
+        assertEquals(PackageSize(250.0, "g"), PackageSize.fromLabel(lines))
+    }
+
+    @Test fun ignoresNutritionTableAndPortions() {
+        assertNull(label("por 100 g\n100 g\nLípidos\n7,0 g\nHidratos\n59 g"))
+        assertNull(label("Por porção\n150 g\nLípidos 7,0 g"))
+    }
+}
+
+class BarcodeValidatorTest {
+
+    @Test fun acceptsValidCodes() {
+        assertNull(BarcodeValidator.validate("4006381333931")) // EAN-13
+        assertNull(BarcodeValidator.validate("96385074"))      // EAN-8
+        assertNull(BarcodeValidator.validate("036000291452"))  // UPC-A
+    }
+
+    @Test fun rejectsTyposAndWrongLength() {
+        assertNotNull(BarcodeValidator.validate("4006381333932"))
+        assertNotNull(BarcodeValidator.validate("400638133"))
+        assertNotNull(BarcodeValidator.validate(""))
+    }
+}
+
+class MeasureTest {
+    @Test fun picksNaturalMeasure() {
+        assertEquals(Measure.KG, Measure.forAmount(1500.0, "g"))
+        assertEquals(Measure.G, Measure.forAmount(500.0, "g"))
+        assertEquals(Measure.L, Measure.forAmount(1000.0, "ml"))
+        assertEquals(Measure.ML, Measure.forAmount(330.0, "ml"))
+        assertEquals(Measure.G, Measure.forAmount(null, "g"))
+    }
+}
+
+class StockRulesTest {
+
+    private fun product(stock: Stock, quantity: Int, extra: Int = 0) = Product("p", "Atum", barcode = "036000291452",
+        per100 = Nutrients(), source = Source.OFF, stock = stock, quantity = quantity, extraToBuy = extra)
+
+    @Test fun addsOneWhenAlreadyInTheSameState() {
+        assertEquals(product(Stock.HAVE, 3), StockRules.addAgain(product(Stock.HAVE, 2), Stock.HAVE).product)
+        assertEquals(product(Stock.TO_BUY, 2), StockRules.addAgain(product(Stock.TO_BUY, 1), Stock.TO_BUY).product)
+    }
+
+    @Test fun ownedProductCanAlsoBeToBuy() {
+        val once = StockRules.addAgain(product(Stock.HAVE, 2), Stock.TO_BUY).product
+        assertEquals(Stock.HAVE, once.stock)
+        assertEquals(2, once.quantity)
+        assertEquals(1, once.unitsToBuy)
+        assertEquals(2, StockRules.addAgain(once, Stock.TO_BUY).product.unitsToBuy)
+    }
+
+    @Test fun buyingAddsToWhatIsAtHome() {
+        assertEquals(product(Stock.HAVE, 5), StockRules.bought(product(Stock.HAVE, 2, extra = 3)))
+        assertEquals(product(Stock.HAVE, 2), StockRules.bought(product(Stock.TO_BUY, 2)))
+        assertEquals(product(Stock.HAVE, 2), StockRules.addAgain(product(Stock.TO_BUY, 2), Stock.HAVE).product)
+    }
+
+    @Test fun runningOutKeepsWhatWasPlannedToBuy() {
+        assertEquals(product(Stock.TO_BUY, 3), StockRules.ranOut(product(Stock.HAVE, 1, extra = 3)))
+        assertEquals(product(Stock.TO_BUY, 2), StockRules.ranOut(product(Stock.HAVE, 2)))
+    }
+
+    @Test fun finishShoppingMovesOnlyCheckedProducts() {
+        val marked = product(Stock.TO_BUY, 2).copy(id = "a", inCart = true)
+        val unmarked = product(Stock.TO_BUY, 1).copy(id = "b")
+        val more = product(Stock.HAVE, 1, extra = 1).copy(id = "c", inCart = true)
+        assertEquals(
+            listOf(product(Stock.HAVE, 2).copy(id = "a"), product(Stock.HAVE, 2).copy(id = "c")),
+            StockRules.finishShopping(listOf(marked, unmarked, more)),
+        )
+    }
+
+    @Test fun matchesBarcodeWithLeadingZero() {
+        assertTrue(StockRules.sameBarcode("036000291452", "0036000291452"))
+        assertFalse(StockRules.sameBarcode("036000291452", "4006381333931"))
+        assertFalse(StockRules.sameBarcode(null, null))
+    }
+
+    @Test fun shoppingListIncludesOwnedProductsToBuyMore() {
+        val more = product(Stock.HAVE, 2, extra = 1).copy(id = "more")
+        val only = product(Stock.HAVE, 2).copy(id = "only")
+        val missing = product(Stock.TO_BUY, 1).copy(id = "missing")
+        val diet = Diet("d", "Dia", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.PANTRY, "missing", "Atum", 80.0)))))
+        val lines = shoppingLines(listOf(diet), listOf(more, only, missing).associateBy { it.id }).associateBy { it.product.id }
+        assertEquals(setOf("more", "missing"), lines.keys)
+        assertEquals(80.0, lines.getValue("missing").grams, 0.0)
+        assertEquals(0.0, lines.getValue("more").grams, 0.0)
     }
 }
