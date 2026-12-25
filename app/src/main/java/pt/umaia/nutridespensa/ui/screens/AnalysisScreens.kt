@@ -50,8 +50,20 @@ import pt.umaia.nutridespensa.ui.ProgressRow
 import pt.umaia.nutridespensa.ui.StatusColors
 import pt.umaia.nutridespensa.ui.SuggestionSession
 import pt.umaia.nutridespensa.ui.Tag
+import pt.umaia.nutridespensa.ui.WarnBox
+import pt.umaia.nutridespensa.ui.WarnText
 import pt.umaia.nutridespensa.ui.fmt
 import pt.umaia.nutridespensa.ui.fmtUnit
+
+/** Aviso com os alimentos da dieta que não há em casa. Com [onClick], leva às sugestões de substitutos. */
+@Composable
+fun MissingBox(names: List<String>, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    if (names.isEmpty()) return
+    WarnBox(modifier) {
+        WarnText("Não tens em casa:", names.joinToString(", ") + ".")
+        if (onClick != null) SecondaryButton("Ver substitutos", onClick, Modifier.fillMaxWidth().padding(top = 4.dp).background(Color.White, RoundedCornerShape(50)))
+    }
+}
 
 /** 10 Análise — o que falta e o que excede as metas (cor + texto). */
 @Composable
@@ -76,6 +88,7 @@ fun AnalysisScreen(
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text(diet.name, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+            MissingBox(catalog.missingNames(diet), Modifier.padding(vertical = 8.dp))
             checks.forEach { c ->
                 val gapAbs = kotlin.math.abs(c.gap)
                 val statusText = if (c.nutrient == Nutrient.KCAL) {
@@ -112,7 +125,7 @@ fun AnalysisScreen(
         }
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Disclaimer()
-            if (problems == 0) {
+            if (problems == 0 && suggestionCount == 0) {
                 Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold)
                 PrimaryButton("Guardar dieta", onCompare, Modifier.fillMaxWidth())
             } else {
@@ -166,6 +179,7 @@ fun SuggestionsScreen(
             suggestions.forEach { s ->
                 InfoBox {
                     Tag(s.type.label)
+                    s.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.Orange) }
                     Text(s.title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink, fontWeight = FontWeight.Bold)
                     Text("${s.originLabel} · ${s.effect}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
@@ -174,6 +188,11 @@ fun SuggestionsScreen(
                     }
                 }
             }
+            // Alimentos em falta para os quais não há (ou já não há) proposta.
+            val noOption = session.working.meals.flatMap { m -> m.items.filter(catalog::isMissing).map { it.name to "Não tens ${it.name} em casa · ${m.name}" } }
+                .filter { (_, reason) -> suggestions.none { it.reason == reason } }.map { it.first }.distinct()
+            if (noOption.isNotEmpty()) Text("Sem mais substitutos parecidos para: ${noOption.joinToString(", ")}.",
+                style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             SecondaryButton("Comparar antes / depois", onCompare, Modifier.fillMaxWidth())
             Disclaimer()
         }

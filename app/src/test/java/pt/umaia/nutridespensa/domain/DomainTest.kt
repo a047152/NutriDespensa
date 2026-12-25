@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.domain
 
+import pt.umaia.nutridespensa.ui.screens.nextDietName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,6 +59,24 @@ class GoalCalculatorTest {
         assertNotNull(ProfileValidator.validate(17, 160.0, 55.0))
         assertNull(ProfileValidator.validate(18, 160.0, 55.0))
         assertNotNull(ProfileValidator.validate(30, 300.0, 55.0))
+    }
+
+    @Test fun profile_errorsBelongToTheirField() {
+        assertNotNull(ProfileValidator.ageError(17))
+        assertNull(ProfileValidator.ageError(18))
+        assertNotNull(ProfileValidator.heightError(300.0))
+        assertNull(ProfileValidator.heightError(160.0))
+        assertNotNull(ProfileValidator.weightError(20.0))
+        assertNotNull(ProfileValidator.weightError(null))
+        assertNull(ProfileValidator.weightError(55.0))
+    }
+
+    @Test fun nextDietNameIsNeverInUse() {
+        fun d(name: String) = Diet.empty(name, name)
+        assertEquals("Dieta 1", nextDietName(emptyList()))
+        assertEquals("Dieta 2", nextDietName(listOf(d("Dieta 1"))))
+        assertEquals("Dieta 3", nextDietName(listOf(d("Dieta 2"))))       // a 1 foi apagada
+        assertEquals("Dieta 3", nextDietName(listOf(d("Treino"), d(" dieta 2 "))))
     }
 }
 
@@ -207,6 +226,8 @@ class AnalyzerAndSuggestionTest {
         assertEquals(80.0, SuggestionEngine.maxPortion(Nutrients(359.0, 1.8, 0.4, 71.0, 3.0, 2.9, 13.0, 0.0)), 0.0)  // massa crua
         assertEquals(250.0, SuggestionEngine.maxPortion(Nutrients(55.0, 0.2, 0.0, 12.0, 11.0, 2.0, 0.3, 0.0)), 0.0)  // maçã
         assertEquals(100.0, SuggestionEngine.maxPortion(Nutrients(15.0, 0.2, 0.0, 1.5, 1.2, 1.5, 1.3, 0.0)), 0.0)  // alface
+        assertEquals(30.0, SuggestionEngine.defaultPortion(nutella), 0.0)
+        assertEquals(100.0, SuggestionEngine.defaultPortion(Nutrients(55.0, 0.2, 0.0, 12.0, 11.0, 2.0, 0.3, 0.0)), 0.0)  // maçã
 
         val p = Product("nutella", "Nutella", per100 = nutella, source = Source.OFF, stock = Stock.HAVE)
         val engine = SuggestionEngine(FoodCatalog(mapOf(p.id to p), generic), targets)
@@ -372,5 +393,68 @@ class MessageTextTest {
         assertEquals("1 produto passou para a despensa", MessageText.shoppingDone(1, 0))
         assertEquals("2 produtos passaram para a despensa. 1 item à mão saiu da lista", MessageText.shoppingDone(2, 1))
         assertEquals("3 itens à mão saíram da lista", MessageText.shoppingDone(0, 3))
+    }
+}
+
+class SubstituteTest {
+    private fun p(id: String, kcal: Double, fat: Double, carbs: Double, protein: Double, stock: Stock = Stock.HAVE) =
+        Product(id, id, per100 = Nutrients(kcal, fat, 0.0, carbs, 0.0, 0.0, protein, 0.0), source = Source.MANUAL, stock = stock)
+    private fun g(id: String, name: String, kcal: Double, fat: Double, carbs: Double, protein: Double) =
+        GenericFood(id, name, "x", Nutrients(kcal, fat, 0.0, carbs, 0.0, 0.0, protein, 0.0))
+
+    private val chicken = p("Frango", 106.0, 1.5, 0.0, 23.0, Stock.TO_BUY)
+    private val tuna = p("Atum", 110.0, 1.0, 0.0, 25.0)
+    private val eggs = p("Ovos", 150.0, 10.5, 0.6, 12.5)
+    private val rice = p("Arroz", 350.0, 0.6, 78.0, 7.0)
+    private val pasta = p("Massa", 348.0, 2.0, 70.0, 12.0)
+    private val oil = p("Azeite", 822.0, 91.3, 0.0, 0.0)
+    private val targets = Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0)
+
+    private fun engine(vararg ps: Product, generic: List<GenericFood> = emptyList()) =
+        SuggestionEngine(FoodCatalog(ps.associateBy { it.id }, generic.associateBy { it.id }), targets)
+    private fun diet(vararg items: Pair<Product, Double>) =
+        Diet("d", "Dieta", listOf(Meal("Almoço", items.map { (p, q) -> DietItem(ItemOrigin.PANTRY, p.id, p.name, q) })))
+    private fun List<Suggestion>.swaps() = filter { it.reason != null }
+
+    @Test fun missingFoodIsReplacedByTheMostSimilarOneAtHome() {
+        val s = engine(chicken, tuna, eggs, rice, oil).suggest(diet(chicken to 150.0, oil to 10.0)).swaps().single()
+        assertEquals("Atum", s.foodId)
+        assertEquals("Não tens Frango em casa · Almoço", s.reason)
+        // 150 g de frango têm 34,5 g de proteína, o mesmo que cerca de 140 g de atum.
+        assertEquals(140.0, s.result.allItems.first().grams, 0.0)
+        assertEquals("Azeite", s.result.allItems.last().name)
+    }
+
+    @Test fun eachMissingFoodGetsItsOwnSubstitute() {
+        val noRice = rice.copy(stock = Stock.TO_BUY)
+        val s = engine(chicken, noRice, tuna, pasta, oil).suggest(diet(chicken to 150.0, noRice to 80.0)).swaps()
+        assertEquals(listOf("Atum", "Massa"), s.map { it.foodId })
+    }
+
+    @Test fun foodAtHomeIsNotReplaced() {
+        assertTrue(engine(chicken, tuna, rice).suggest(diet(tuna to 100.0, rice to 80.0)).swaps().isEmpty())
+    }
+
+    @Test fun ignoringShowsTheNextOptionAndThenStops() {
+        val e = engine(chicken, tuna, p("Peru", 105.0, 2.0, 0.0, 22.0), oil)
+        val d = diet(chicken to 150.0)
+        val first = e.suggest(d).swaps().single()
+        val second = e.suggest(d, setOf(first.key)).swaps().single()
+        assertTrue(first.foodId != second.foodId)
+        assertTrue(e.suggest(d, setOf(first.key, second.key)).swaps().isEmpty())
+    }
+
+    @Test fun genericFoodsAreUsedOnlyWhenNothingAtHomeIsSimilarAndNeverTheSameFood() {
+        val same = g("f", "Frango, peito, grelhado", 106.0, 1.5, 0.0, 23.0)
+        val turkey = g("t", "Peru, peito, grelhado", 135.0, 2.5, 0.0, 28.0)
+        val d = diet(chicken to 150.0)
+        assertEquals("t", engine(chicken, oil, rice, generic = listOf(same, turkey)).suggest(d).swaps().single().foodId)
+        assertEquals("Atum", engine(chicken, tuna, generic = listOf(same, turkey)).suggest(d).swaps().single().foodId)
+        assertTrue(engine(chicken, oil, rice).suggest(d).swaps().isEmpty())
+    }
+
+    @Test fun unknownNutrientsAreNotTreatedAsZero() {
+        val unknown = tuna.copy(id = "u", name = "Sem dados", per100 = Nutrients(kcal = 110.0))
+        assertTrue(engine(chicken, unknown).suggest(diet(chicken to 150.0)).swaps().isEmpty())
     }
 }

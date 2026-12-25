@@ -17,11 +17,11 @@ import pt.umaia.nutridespensa.ui.Pill
 import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.SecondaryButton
 import pt.umaia.nutridespensa.ui.SectionLabel
-import pt.umaia.nutridespensa.ui.SoftTag
 import pt.umaia.nutridespensa.ui.Stepper
 import pt.umaia.nutridespensa.ui.fmtAmount
 import pt.umaia.nutridespensa.ui.WarnBox
 import pt.umaia.nutridespensa.ui.WarnText
+import pt.umaia.nutridespensa.ui.onLeave
 import pt.umaia.nutridespensa.ui.theme.Nd
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -99,6 +99,8 @@ fun ConfirmScreen(
     }
     // O peso é opcional, mas se for escrito tem de ser um número válido.
     val packageInvalid = packageText.isNotBlank() && (parseNum(packageText) ?: 0.0) <= 0
+    // «Falta o nome» só aparece depois de mexer no campo (o botão de guardar já o diz desde o início).
+    var nameTouched by remember { mutableStateOf(false) }
     var portion by remember { mutableStateOf("") }
     var cloudDialog by remember { mutableStateOf(false) }
     var cloudMessage by remember { mutableStateOf<String?>(null) }
@@ -136,14 +138,6 @@ fun ConfirmScreen(
                         else "Corrige à mão ou confirma os valores.",
                     )
                 }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SoftTag("${draft.source.label} · por 100 ${draft.packageUnit}")
-                    if (draft.readMillis != null) Text(
-                        "${draft.engine ?: ""} · ${draft.readMillis} ms",
-                        style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
-                    )
-                }
             }
             if (draft.perPortionWarning) {
                 WarnBox {
@@ -164,8 +158,9 @@ fun ConfirmScreen(
                 }
             }
 
-            Field("Nome", draft.name, { v -> onChange { it.copy(name = v) } },
-                error = if (draft.name.isBlank()) "Falta o nome" else null)
+            Field("Nome", draft.name, { v -> nameTouched = true; onChange { it.copy(name = v) } },
+                error = if (nameTouched && draft.name.isBlank()) "Falta o nome" else null,
+                modifier = Modifier.onLeave { nameTouched = true })
             Field("Marca (opcional)", draft.brand ?: "", { v -> onChange { it.copy(brand = v) } })
 
             // Peso da embalagem (detetado ou escrito) e número de embalagens iguais.

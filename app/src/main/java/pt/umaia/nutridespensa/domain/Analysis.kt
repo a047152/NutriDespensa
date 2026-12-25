@@ -7,6 +7,7 @@ import pt.umaia.nutridespensa.data.ItemOrigin
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Nutrients
 import pt.umaia.nutridespensa.data.Product
+import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.data.Targets
 import pt.umaia.nutridespensa.data.Totals
 
@@ -24,6 +25,12 @@ class FoodCatalog(
 
     fun product(item: DietItem): Product? =
         if (item.origin == ItemOrigin.PANTRY) products[item.refId] else null
+
+    /** Produto da dieta que não há em casa: acabou ou ainda está só por comprar. */
+    fun isMissing(item: DietItem) = product(item)?.stock == Stock.TO_BUY
+
+    /** Nomes dos alimentos da dieta que não há em casa, sem repetir. */
+    fun missingNames(diet: Diet): List<String> = diet.allItems.filter(::isMissing).map { it.name }.distinct()
 
     fun totals(item: DietItem): Totals = per100(item)?.forGrams(item.grams) ?: Totals()
 

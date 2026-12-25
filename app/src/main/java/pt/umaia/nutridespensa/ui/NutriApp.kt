@@ -51,6 +51,7 @@ import pt.umaia.nutridespensa.ui.screens.LoginScreen
 import pt.umaia.nutridespensa.ui.screens.PantryScreen
 import pt.umaia.nutridespensa.ui.screens.ProfileScreen
 import pt.umaia.nutridespensa.ui.screens.SettingsScreen
+import pt.umaia.nutridespensa.ui.screens.nextDietName
 import pt.umaia.nutridespensa.ui.screens.ShoppingScreen
 import pt.umaia.nutridespensa.ui.screens.SuggestionsScreen
 
@@ -171,7 +172,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     onBuildDay = {
                         val d = activeDiet
                         if (d != null) nav.navigate(Routes.day(d.id))
-                        else vm.createDiet("Dieta 1")?.let { nav.navigate(Routes.day(it)) }
+                        else vm.createDiet(nextDietName(diets))?.let { nav.navigate(Routes.day(it)) }
                     },
                     onReadLabel = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onBarcode = { nav.navigate(Routes.capture(CaptureMode.BARCODE)) },
@@ -188,7 +189,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 )
             }
             composable(Routes.EDIT_PROFILE) {
-                ProfileScreen(initial = doc.profile, onBack = { nav.popBackStack() }) { p ->
+                ProfileScreen(initial = doc.profile, onBack = { nav.popBackStack() }, editing = true) { p ->
                     vm.pendingProfile = p
                     nav.navigate(Routes.EDIT_GOALS)
                 }
@@ -197,7 +198,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 val p = vm.pendingProfile ?: doc.profile!!
                 // Se o perfil não mudou mantém as metas editadas; se mudou, recalcula.
                 val keep = p == doc.profile
-                GoalsScreen(p, doc.goal, if (keep) doc.targets else null, onBack = { nav.popBackStack() }) { g, t ->
+                GoalsScreen(p, doc.goal, if (keep) doc.targets else null, onBack = { nav.popBackStack() }, editing = true) { g, t ->
                     vm.saveProfileAndGoal(p, g, t)
                     nav.popBackStack(Routes.SETTINGS, inclusive = false)
                 }
@@ -255,7 +256,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
             composable(Routes.DAYS) {
                 DaysScreen(
                     diets = diets, activeId = activeDiet?.id, catalog = catalog,
-                    onOpen = { d -> vm.setActiveDiet(d.id); nav.navigate(Routes.day(d.id)) },
+                    onOpen = { d -> nav.navigate(Routes.day(d.id)) },
+                    onActivate = { d -> vm.setActiveDiet(d.id) },
                     onCreate = { name -> vm.createDiet(name)?.let { nav.navigate(Routes.day(it)) } },
                     onDelete = { d -> vm.deleteDiet(d.id) },
                 )
@@ -274,6 +276,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         messages.showRemoved(item.name) { vm.restoreItem(diet.id, mi, ii, item) }
                     },
                     onAnalyze = { nav.navigate(Routes.analysis(diet.id)) },
+                    onSubstitutes = { vm.openSuggestions(diet); nav.navigate(Routes.SUGGESTIONS) },
                     onNewProductToBuy = { barcode ->
                         if (barcode) nav.navigate(Routes.capture(CaptureMode.BARCODE, Stock.TO_BUY))
                         else { vm.startManual(Stock.TO_BUY); nav.navigate(Routes.confirm(false)) }

@@ -26,13 +26,19 @@ data class Suggestion(
     val result: Diet,
     /** Alimento proposto (null ao remover), para não sugerir o mesmo duas vezes. */
     val foodId: String? = null,
+    /** Porque se propõe a troca, quando não é por causa das metas. Ex.: "Não tens Atum em casa · Almoço". */
+    val reason: String? = null,
 ) {
     /** Identificador estável para "Ignorar". */
-    val key get() = "$type|$title"
+    val key get() = "$type|$title" + (reason?.let { "|$it" } ?: "")
 }
 
 /**
  * Motor de sugestões por regras simples, todo no telemóvel (sem IA).
+ *
+ * Regra 0 (sem stock): cada alimento da dieta que não há em casa é trocado pelo mais parecido nos
+ * nutrientes ([Similarity]), primeiro na despensa e, se lá não houver nada parecido, na tabela genérica.
+ * Aparece sempre, mesmo com as metas cumpridas. Ao ignorar, vem a opção seguinte (até [MAX_OPTIONS]).
  *
  * Regra 1 (faltas): para cada nutriente em falta, da maior falta relativa para a menor,
  * escolhe o alimento com mais desse nutriente por kcal, primeiro na despensa ("Tenho"),
@@ -44,12 +50,13 @@ data class Suggestion(
  * propõe um substituto com pelo menos 30 % menos desse nutriente e energia parecida,
  * preferindo a mesma categoria da tabela e só depois a despensa. Se não houver, propõe remover o item.
  *
- * Nenhuma sugestão pode criar um excesso novo.
+ * As sugestões das regras 1 e 2 nunca criam um excesso novo.
  */
 class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Targets) {
 
     fun suggest(diet: Diet, ignored: Set<String> = emptySet(), max: Int = 3): List<Suggestion> {
         val checks = Analyzer.analyze(catalog.totals(diet), targets)
+        val substitutes = substitutes(diet, ignored)
         val out = mutableListOf<Suggestion>()
 
         val deficits = checks.filter { it.status == Status.MISSING }
@@ -70,7 +77,42 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             val s = if (check.status == Status.MISSING) forDeficit(diet, check, out.mapNotNull { it.foodId }.toSet()) else forExcess(diet, check)
             if (s != null && s.key !in ignored && out.none { it.title == s.title }) out += s
         }
-        return out
+        return substitutes + out
+    }
+
+    // ---------- Regra 0: alimentos que não há em casa ----------
+
+    private fun substitutes(diet: Diet, ignored: Set<String>): List<Suggestion> =
+        diet.meals.flatMapIndexed { mi, meal ->
+            meal.items.mapIndexedNotNull { ii, item ->
+                if (catalog.isMissing(item)) options(diet, mi, ii, item).firstOrNull { it.key !in ignored } else null
+            }
+        }
+
+    private fun options(diet: Diet, mealIdx: Int, itemIdx: Int, item: DietItem): List<Suggestion> {
+        val original = catalog.per100(item) ?: return emptyList()
+        val meal = diet.meals[mealIdx]
+        val inMeal = meal.items.map { it.origin to it.refId }.toSet()
+        return candidates()
+            .filter { it.priority != 1 && (it.origin to it.id) !in inMeal }
+            .filter { it.origin == ItemOrigin.PANTRY || !Similarity.sameFood(item.name, it.name) }
+            .mapNotNull { c -> Similarity.match(original, item.grams, c.per100)?.let { c to it } }
+            .filter { it.second.difference <= Similarity.MAX_DIFFERENCE }
+            .sortedWith(compareBy({ it.first.priority }, { it.second.difference }))
+            .take(MAX_OPTIONS)
+            .map { (c, m) ->
+                val swap = "${item.name} ${fmt(item.grams)} g → ${c.name} ${fmt(m.grams)} g"
+                Suggestion(
+                    type = SuggestionType.REPLACE,
+                    title = swap,
+                    originLabel = c.label,
+                    effect = differenceText(c.per100.forGrams(m.grams) - original.forGrams(item.grams)),
+                    changeText = swap,
+                    result = replaceAt(diet, mealIdx, itemIdx, DietItem(c.origin, c.id, c.name, m.grams)),
+                    foodId = c.id,
+                    reason = "Não tens ${item.name} em casa · ${meal.name}",
+                )
+            }
     }
 
     // ---------- Regra 1: faltas ----------
@@ -148,6 +190,8 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         val n = check.nutrient
         val (worst, _) = Analyzer.contributors(diet, catalog, n, 1).firstOrNull() ?: return null
         val worst100 = catalog.per100(worst) ?: return null
+        // Se não há em casa, a regra 0 já trata deste alimento.
+        if (catalog.isMissing(worst)) return null
         val worstValue = worst100[n] ?: return null
         val (mealIdx, itemIdx) = locate(diet, worst) ?: return null
         val base = catalog.totals(diet) - catalog.totals(worst)
@@ -220,6 +264,12 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
     companion object {
         const val MIN_G = 30.0
 
+        /** Quantos substitutos diferentes se propõem, um de cada vez, para o mesmo alimento. */
+        const val MAX_OPTIONS = 3
+
+        /** Quantidade inicial ao adicionar um alimento: 100 g, ou menos se uma porção normal for mais pequena. */
+        fun defaultPortion(per100: Nutrients): Double = minOf(100.0, maxPortion(per100))
+
         /**
          * Porção máxima razoável (g), estimada pelos valores por 100 g: quanto mais calórico, menor.
          * São limites aproximados para a app não propor quantidades que ninguém come.
@@ -244,19 +294,24 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             if (v == floor(v)) v.roundToInt().toString() else String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.1f", v)
 
         /** Ex.: "+20 g proteína, +90 kcal". Mostra o nutriente principal e a energia. */
-        fun effectText(delta: Totals, primary: Nutrient): String {
+        fun effectText(delta: Totals, primary: Nutrient): String = deltaText(delta, listOf(primary, Nutrient.KCAL).distinct())
+
+        /** O que muda na troca, nos quatro valores principais. */
+        fun differenceText(delta: Totals): String =
+            deltaText(delta, listOf(Nutrient.PROTEIN, Nutrient.CARBS, Nutrient.FAT, Nutrient.KCAL)).ifEmpty { "nutrientes iguais" }
+
+        private fun deltaText(delta: Totals, nutrients: List<Nutrient>): String {
             val parts = mutableListOf<String>()
             fun part(n: Nutrient) {
                 val v = delta[n]
-                if (kotlin.math.abs(v) < 0.05) return
+                if (kotlin.math.abs(v) < if (n == Nutrient.KCAL) 0.5 else 0.05) return
                 val sign = if (v > 0) "+" else "−"
                 val abs = kotlin.math.abs(v)
                 val num = if (n == Nutrient.KCAL || abs >= 10) abs.roundToInt().toString()
                 else String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.1f", abs)
                 parts += "$sign$num ${n.unit} ${n.label.lowercase()}".replace(" kcal energia", " kcal")
             }
-            part(primary)
-            if (primary != Nutrient.KCAL) part(Nutrient.KCAL)
+            nutrients.forEach(::part)
             return parts.joinToString(", ")
         }
     }

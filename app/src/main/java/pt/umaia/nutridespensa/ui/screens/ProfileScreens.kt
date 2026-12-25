@@ -59,12 +59,13 @@ import pt.umaia.nutridespensa.ui.TopAction
 import pt.umaia.nutridespensa.ui.fmt
 import pt.umaia.nutridespensa.ui.fmtInput
 import pt.umaia.nutridespensa.ui.parseNum
+import pt.umaia.nutridespensa.ui.onLeave
 import pt.umaia.nutridespensa.ui.theme.Nd
 
 /** 02 Perfil — o mínimo para calcular as metas. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, onNext: (Profile) -> Unit) {
+fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = false, onNext: (Profile) -> Unit) {
     var age by remember { mutableStateOf(initial?.age?.toString() ?: "") }
     var sex by remember { mutableStateOf(initial?.sex ?: Sex.FEMALE) }
     var height by remember { mutableStateOf(initial?.heightCm?.let { fmtInput(it, 1) } ?: "") }
@@ -74,17 +75,20 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, onNext: (Profile) ->
     var menuOpen by remember { mutableStateOf(false) }
 
     val ageN = age.toIntOrNull()
-    val error = if (age.isBlank() && height.isBlank() && weight.isBlank()) null
-    else ProfileValidator.validate(ageN, parseNum(height), parseNum(weight))
-    val valid = ProfileValidator.validate(ageN, parseNum(height), parseNum(weight)) == null && accepted
+    // Cada erro só aparece depois de sair do campo, ou ao tocar em «Seguinte».
+    var ageLeft by remember { mutableStateOf(false) }
+    var heightLeft by remember { mutableStateOf(false) }
+    var weightLeft by remember { mutableStateOf(false) }
+    val valid = ProfileValidator.validate(ageN, parseNum(height), parseNum(weight)) == null
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Perfil", onBack = onBack) { TopAction("1 de 2") }
+        AppTopBar("Perfil", onBack = onBack) { if (!editing) TopAction("1 de 2") }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Field("Idade", age, { age = it.filter(Char::isDigit).take(3) }, keyboardType = KeyboardType.Number)
+            Field("Idade", age, { age = it.filter(Char::isDigit).take(3) }, keyboardType = KeyboardType.Number,
+                error = if (ageLeft) ProfileValidator.ageError(ageN) else null, modifier = Modifier.onLeave { ageLeft = true })
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Sexo", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -93,8 +97,12 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, onNext: (Profile) ->
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Field("Altura (cm)", height, { height = it }, keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f))
-                Field("Peso (kg)", weight, { weight = it }, keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f))
+                Field("Altura (cm)", height, { height = it }, keyboardType = KeyboardType.Decimal,
+                    error = if (heightLeft) ProfileValidator.heightError(parseNum(height)) else null,
+                    modifier = Modifier.weight(1f).onLeave { heightLeft = true })
+                Field("Peso (kg)", weight, { weight = it }, keyboardType = KeyboardType.Decimal,
+                    error = if (weightLeft) ProfileValidator.weightError(parseNum(weight)) else null,
+                    modifier = Modifier.weight(1f).onLeave { weightLeft = true })
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Nível de atividade", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
@@ -126,12 +134,14 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, onNext: (Profile) ->
                     )
                 }
             }
-            error?.let { Text(it, color = Nd.Orange, style = MaterialTheme.typography.bodySmall) }
         }
         PrimaryButton(
             "Seguinte",
-            onClick = { onNext(Profile(ageN!!, sex, parseNum(height)!!, parseNum(weight)!!, activity)) },
-            enabled = valid,
+            onClick = {
+                if (valid) onNext(Profile(ageN!!, sex, parseNum(height)!!, parseNum(weight)!!, activity))
+                else { ageLeft = true; heightLeft = true; weightLeft = true }
+            },
+            enabled = accepted,
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
     }
@@ -144,16 +154,17 @@ fun GoalsScreen(
     initialGoal: Goal?,
     initialTargets: Targets?,
     onBack: () -> Unit,
+    editing: Boolean = false,
     onSave: (Goal, Targets) -> Unit,
 ) {
     var goal by remember { mutableStateOf(initialGoal ?: Goal.MAINTAIN) }
     val start = initialTargets ?: GoalCalculator.targets(profile, goal)
     val fields = remember { mutableStateOf(start.toMap().mapValues { fmtInput(it.value, 1) }) }
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editingKey by remember { mutableStateOf<String?>(null) }
 
     fun recalc(g: Goal) {
         goal = g
-        editing = null
+        editingKey = null
         fields.value = GoalCalculator.targets(profile, g).toMap().mapValues { fmtInput(it.value, 1) }
     }
 
@@ -170,7 +181,7 @@ fun GoalsScreen(
     val allValid = parsed.values.all { it != null && it > 0 }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Objetivo e metas", onBack = onBack) { TopAction("2 de 2") }
+        AppTopBar("Objetivo e metas", onBack = onBack) { if (!editing) TopAction("2 de 2") }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -204,11 +215,11 @@ fun GoalsScreen(
                 val range = GoalCalculator.reasonable[key]
                 val warn = v != null && range != null && v !in range
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { editing = key },
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable { editingKey = key },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(label, style = MaterialTheme.typography.bodyMedium, color = Nd.Text, modifier = Modifier.weight(1f))
-                    if (editing == key) {
+                    if (editingKey == key) {
                         OutlinedTextField(
                             value = fields.value[key] ?: "",
                             onValueChange = { nv -> fields.value = fields.value + (key to nv) },
@@ -240,7 +251,7 @@ fun GoalsScreen(
             )
         }
         PrimaryButton(
-            "Guardar e começar",
+            if (editing) "Guardar alterações" else "Guardar e começar",
             onClick = {
                 onSave(goal, Targets(parsed["kcal"]!!, parsed["protein"]!!, parsed["carbs"]!!, parsed["fat"]!!, parsed["fiber"]!!, parsed["salt"]!!))
             },

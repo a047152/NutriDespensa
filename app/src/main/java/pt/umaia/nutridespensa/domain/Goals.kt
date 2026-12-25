@@ -61,12 +61,27 @@ object GoalCalculator {
 
 /** Validação do perfil (ecrã 02). Devolve a mensagem de erro, ou null se estiver tudo válido. */
 object ProfileValidator {
-    fun validate(age: Int?, heightCm: Double?, weightKg: Double?): String? = when {
-        age == null || heightCm == null || weightKg == null -> "Preenche a idade, a altura e o peso."
+    // Um erro por campo, para aparecer por baixo do campo errado.
+    fun ageError(age: Int?): String? = when {
+        age == null -> "Escreve a idade."
         age < 18 -> "A NutriDespensa é só para adultos saudáveis (18 anos ou mais). Não serve para menores, gravidez ou doença."
         age > 100 -> "Confirma a idade (máximo 100)."
-        heightCm !in 120.0..230.0 -> "A altura tem de estar entre 120 e 230 cm."
-        weightKg !in 35.0..250.0 -> "O peso tem de estar entre 35 e 250 kg."
         else -> null
     }
+
+    fun heightError(cm: Double?): String? = when (cm) {
+        null -> "Escreve a altura."
+        !in 120.0..230.0 -> "Tem de estar entre 120 e 230 cm."
+        else -> null
+    }
+
+    fun weightError(kg: Double?): String? = when (kg) {
+        null -> "Escreve o peso."
+        !in 35.0..250.0 -> "Tem de estar entre 35 e 250 kg."
+        else -> null
+    }
+
+    /** O primeiro erro do perfil, ou null se estiver tudo certo. */
+    fun validate(age: Int?, heightCm: Double?, weightKg: Double?): String? =
+        ageError(age) ?: heightError(heightCm) ?: weightError(weightKg)
 }

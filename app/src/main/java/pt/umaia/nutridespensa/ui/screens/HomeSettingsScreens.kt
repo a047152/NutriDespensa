@@ -76,7 +76,7 @@ fun HomeScreen(
     onBarcode: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Hoje") { TopAction("Definições", onSettings) }
+        AppTopBar("Hoje") { TopAction("Definições", onClick = onSettings) }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -97,7 +97,7 @@ fun HomeScreen(
                 val totals = catalog.totals(diet)
                 val checks = Analyzer.analyze(totals, targets)
                 InfoBox {
-                    Text("Dieta: ${diet.name}", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+                    Text(diet.name, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
                     Text(
                         buildAnnotatedString {
                             withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Nd.Ink)) {
@@ -117,6 +117,8 @@ fun HomeScreen(
                         style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
                     )
                 }
+                val missing = catalog.missingNames(diet)
+                MissingBox(missing)
                 val alerts = checks.filter { it.status != Status.OK && it.nutrient != Nutrient.KCAL }
                 if (alerts.isEmpty()) {
                     InfoBox { Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold) }
@@ -126,8 +128,9 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall)
                         alerts.forEach { Text(alertText(it), color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
                     }
-                    SecondaryButton("Ver sugestões", { onSuggestions(diet) }, Modifier.fillMaxWidth())
                 }
+                if (alerts.isNotEmpty() || missing.isNotEmpty())
+                    SecondaryButton("Ver sugestões", { onSuggestions(diet) }, Modifier.fillMaxWidth())
             }
             SectionLabel("Adicionar produto", Modifier.padding(top = 4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

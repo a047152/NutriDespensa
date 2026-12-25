@@ -44,6 +44,7 @@ import pt.umaia.nutridespensa.ui.LinkButton
 import pt.umaia.nutridespensa.ui.NeutralButton
 import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.SuccessBox
 import pt.umaia.nutridespensa.ui.WarnBox
 import pt.umaia.nutridespensa.ui.theme.Nd
 
@@ -65,6 +66,7 @@ fun LoginScreen(online: Boolean) {
     var emailError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var emailSent by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
 
     fun showError(e: Exception?, creating: Boolean) {
@@ -82,7 +84,7 @@ fun LoginScreen(online: Boolean) {
     }
 
     fun withEmail(create: Boolean) {
-        emailError = null; passwordError = null; message = null
+        emailError = null; passwordError = null; message = null; emailSent = false
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) { emailError = "E-mail inválido."; return }
         if (password.length < 6) { passwordError = "Mínimo 6 caracteres."; return }
         if (create && !online) { message = "É preciso rede para criar conta."; return }
@@ -93,7 +95,7 @@ fun LoginScreen(online: Boolean) {
     }
 
     fun withGoogle() {
-        message = null
+        message = null; emailSent = false
         if (!online) { message = "É preciso rede para entrar com a conta Google."; return }
         loading = true
         val request = GetCredentialRequest.Builder()
@@ -121,13 +123,13 @@ fun LoginScreen(online: Boolean) {
     }
 
     fun resetPassword() {
-        emailError = null; message = null
+        emailError = null; message = null; emailSent = false
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
             emailError = "Escreve o teu e-mail para recuperar a palavra-passe."; return
         }
         auth.sendPasswordResetEmail(email.trim()).addOnCompleteListener { t ->
-            message = if (t.isSuccessful) "Enviámos um e-mail para recuperares a palavra-passe."
-            else "Não foi possível enviar o e-mail: ${t.exception?.localizedMessage}"
+            if (t.isSuccessful) emailSent = true
+            else message = "Não foi possível enviar o e-mail: ${t.exception?.localizedMessage}"
         }
     }
 
@@ -154,6 +156,9 @@ fun LoginScreen(online: Boolean) {
         LinkButton("Esqueci-me da palavra-passe", onClick = { resetPassword() }, enabled = !loading,
             modifier = Modifier.align(Alignment.CenterHorizontally))
         if (loading) CircularProgressIndicator(color = Nd.Green, modifier = Modifier.align(Alignment.CenterHorizontally))
+        if (emailSent) SuccessBox {
+            Text("Enviámos um e-mail para recuperares a palavra-passe.", color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall)
+        }
         message?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }
     }
 }

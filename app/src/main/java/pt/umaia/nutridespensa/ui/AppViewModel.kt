@@ -249,11 +249,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Dietas (09) ----------------
 
+    /** Cria uma dieta vazia. Só fica ativa se ainda não houver outra: para trocar há o botão na lista de dietas. */
     fun createDiet(name: String): String? {
         val r = repo ?: return null
+        val current = activeDiet.value?.id
         val id = r.newDietId()
         r.saveDiet(Diet.empty(id, name))
-        r.setActiveDiet(id)
+        r.setActiveDiet(current ?: id)
         return id
     }
 
@@ -261,8 +263,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setActiveDiet(id: String) = repo?.setActiveDiet(id)
 
     fun deleteDiet(id: String) {
+        // Ao apagar a ativa, fixa logo outra: sem isto a ativa passaria a ser sempre a última editada.
+        if (activeDiet.value?.id == id) repo?.setActiveDiet(diets.value.firstOrNull { it.id != id }?.id)
         repo?.deleteDiet(id)
-        if (userDoc.value?.activeDietId == id) repo?.setActiveDiet(null)
     }
 
     fun addItem(diet: Diet, mealIdx: Int, item: DietItem) = saveDiet(
@@ -326,7 +329,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveSuggestionResult() {
         val s = _suggestionSession.value ?: return
         saveDiet(s.working)
-        setActiveDiet(s.working.id)
         _suggestionSession.value = SuggestionSession(s.working, s.working)
     }
 

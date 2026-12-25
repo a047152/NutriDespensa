@@ -63,9 +63,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import pt.umaia.nutridespensa.R
 import pt.umaia.nutridespensa.data.Diet
 import pt.umaia.nutridespensa.data.DietItem
 import pt.umaia.nutridespensa.data.GenericFood
@@ -75,6 +77,7 @@ import pt.umaia.nutridespensa.data.Nutrients
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.data.Targets
 import pt.umaia.nutridespensa.domain.FoodCatalog
+import pt.umaia.nutridespensa.domain.SuggestionEngine
 import pt.umaia.nutridespensa.ui.AppTopBar
 import pt.umaia.nutridespensa.ui.EmptyState
 import pt.umaia.nutridespensa.ui.OriginTag
@@ -84,13 +87,20 @@ import pt.umaia.nutridespensa.ui.fmt
 import pt.umaia.nutridespensa.ui.fmtInput
 import pt.umaia.nutridespensa.ui.parseNum
 
-/** Separador «Dia»: lista simples das dietas guardadas (cada dia guardado é uma dieta com nome). */
+/** «Dieta N» com o próximo número que ainda não está em uso. */
+fun nextDietName(diets: List<Diet>): String {
+    val used = diets.map { it.name.trim().lowercase() }.toSet()
+    return generateSequence(diets.size + 1) { it + 1 }.map { "Dieta $it" }.first { it.lowercase() !in used }
+}
+
+/** Separador «Dieta»: lista simples das dietas guardadas. */
 @Composable
 fun DaysScreen(
     diets: List<Diet>,
     activeId: String?,
     catalog: FoodCatalog,
     onOpen: (Diet) -> Unit,
+    onActivate: (Diet) -> Unit,
     onCreate: (String) -> Unit,
     onDelete: (Diet) -> Unit,
 ) {
@@ -122,6 +132,14 @@ fun DaysScreen(
                                 style = MaterialTheme.typography.bodySmall, color = if (d.pendingSync) Nd.Orange else Nd.Muted,
                             )
                         }
+                        // Só este botão muda a dieta de hoje. Abrir uma dieta não a ativa.
+                        IconButton(onClick = { onActivate(d) }, enabled = !active) {
+                            Icon(
+                                painterResource(R.drawable.ic_event_available),
+                                contentDescription = if (active) "${d.name} é a dieta de hoje" else "Usar ${d.name} hoje",
+                                tint = if (active) Nd.Green else Nd.Muted,
+                            )
+                        }
                         IconButton(onClick = { toDelete = d }) { Icon(Icons.Filled.Delete, contentDescription = "Apagar ${d.name}", tint = Nd.Muted) }
                     }
                     Divider()
@@ -130,12 +148,13 @@ fun DaysScreen(
         }
         if (diets.isNotEmpty()) ExtendedFloatingActionButton(
             onClick = { creating = true }, containerColor = Nd.Green, contentColor = Color.White, shape = RoundedCornerShape(50),
-            icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Nova dieta", fontWeight = FontWeight.SemiBold) },
+            // O texto do botão não chega ao leitor de ecrã: o nome vai no ícone.
+            icon = { Icon(Icons.Filled.Add, contentDescription = "Nova dieta") }, text = { Text("Nova dieta", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
     }
 
-    if (creating) NameDialog("Nova dieta", "Dieta ${diets.size + 1}", onDismiss = { creating = false }) { creating = false; onCreate(it) }
+    if (creating) NameDialog("Nova dieta", nextDietName(diets), onDismiss = { creating = false }) { creating = false; onCreate(it) }
     toDelete?.let { d ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
@@ -172,6 +191,7 @@ fun DayEditorScreen(
     onRemoveItem: (mealIdx: Int, itemIdx: Int) -> Unit,
     onAnalyze: () -> Unit,
     onNewProductToBuy: (barcode: Boolean) -> Unit,
+    onSubstitutes: () -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf(false) }
     var addingTo by remember { mutableStateOf<Int?>(null) }
@@ -192,6 +212,8 @@ fun DayEditorScreen(
                 Text("Adiciona o primeiro alimento.", modifier = Modifier.padding(vertical = 8.dp), color = Nd.Muted,
                     style = MaterialTheme.typography.bodySmall)
             }
+            val missing = catalog.missingNames(diet)
+            if (missing.isNotEmpty()) item(key = "missing") { MissingBox(missing, Modifier.padding(top = 4.dp), onSubstitutes) }
             diet.meals.forEachIndexed { mi, meal ->
                 item(key = "meal$mi") {
                     SectionLabel(meal.name, Modifier.padding(top = 12.dp, bottom = 2.dp))
@@ -373,7 +395,11 @@ private fun AddFoodSheet(
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                             .background(if (isSel) Nd.GreenSoft else Color.White)
-                            .clickable { selected = r }
+                            .clickable {
+                                // Cada alimento começa na sua porção; tocar outra vez no mesmo não apaga o que se escreveu.
+                                if (!isSel) grams = fmt(SuggestionEngine.defaultPortion(np.second), 0)
+                                selected = r
+                            }
                             .padding(horizontal = 6.dp, vertical = 9.dp)
                     ) {
                         Text(np.first, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)

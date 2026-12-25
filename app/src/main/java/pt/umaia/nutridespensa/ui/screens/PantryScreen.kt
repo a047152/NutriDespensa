@@ -141,7 +141,8 @@ fun PantryScreen(
             onClick = onAdd,
             containerColor = Nd.Green, contentColor = Color.White,
             shape = RoundedCornerShape(50),
-            icon = { Icon(Icons.Filled.Add, null) },
+            // O texto do botão não chega ao leitor de ecrã: o nome vai no ícone.
+            icon = { Icon(Icons.Filled.Add, contentDescription = "Adicionar produto") },
             text = { Text("Adicionar", fontWeight = FontWeight.SemiBold) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )

@@ -138,7 +138,8 @@ data class UserDoc(
     val onboarded get() = profile != null && goal != null && targets != null
 }
 
-enum class Source(val label: String) { LABEL("Lido do rótulo"), OFF("Open Food Facts"), MANUAL("Introduzido à mão"), CLOUD("Modelo na nuvem") }
+/** De onde vieram os valores: rótulo, Open Food Facts, escritos à mão ou modelo na nuvem. */
+enum class Source { LABEL, OFF, MANUAL, CLOUD }
 
 enum class Stock(val label: String) { HAVE("Tenho"), TO_BUY("Por comprar") }
 

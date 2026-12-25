@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.ui.Alignment
@@ -14,6 +15,7 @@ import pt.umaia.nutridespensa.ui.Divider
 import pt.umaia.nutridespensa.ui.InfoBox
 import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.TopAction
 import pt.umaia.nutridespensa.ui.theme.Nd
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -127,7 +129,18 @@ fun ShoppingScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Lista de compras")
+        AppTopBar("Lista de compras") {
+            // Só há o que partilhar se faltar comprar alguma coisa.
+            if (total > checkedCount) TopAction("Partilhar", icon = Icons.Filled.Share, color = Nd.Green, onClick = {
+                val text = buildString {
+                    appendLine("Lista de compras (NutriDespensa)")
+                    lines.filter { !it.product.inCart }.forEach { appendLine("☐ ${it.product.name} — ${toBuyText(it.product)}") }
+                    manual.filter { !it.checked }.forEach { appendLine("☐ ${it.name}") }
+                }
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
+                context.startActivity(Intent.createChooser(send, "Partilhar lista"))
+            })
+        }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
             item {
                 Text(
@@ -136,7 +149,13 @@ fun ShoppingScreen(
                 )
             }
             if (total == 0) item {
-                Text("Não falta nada. A lista está vazia.", color = Nd.Text, modifier = Modifier.padding(vertical = 16.dp))
+                Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Não falta nada. A lista está vazia.", color = Nd.Text)
+                    InfoBox {
+                        Text("Quando houver produtos aqui, marca o que já compraste. Com «Compras feitas», os marcados passam para a despensa.",
+                            style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    }
+                }
             }
             items(lines, key = { "p" + it.product.id }) { l ->
                 val p = l.product
@@ -157,25 +176,7 @@ fun ShoppingScreen(
                 SecondaryButton("+ Item à mão", { adding = true }, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
         }
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            InfoBox {
-                Text("Marca o que já compraste. Com «Compras feitas», os produtos marcados passam para a despensa.",
-                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-            }
-            SecondaryButton(
-                "Partilhar lista",
-                enabled = total > checkedCount,
-                onClick = {
-                    val text = buildString {
-                        appendLine("Lista de compras (NutriDespensa)")
-                        lines.filter { !it.product.inCart }.forEach { appendLine("☐ ${it.product.name} — ${toBuyText(it.product)}") }
-                        manual.filter { !it.checked }.forEach { appendLine("☐ ${it.name}") }
-                    }
-                    val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }
-                    context.startActivity(Intent.createChooser(send, "Partilhar lista"))
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+        if (total > 0) Column(Modifier.padding(16.dp)) {
             PrimaryButton(
                 if (checkedCount > 0) "Compras feitas ($checkedCount)" else "Compras feitas",
                 onFinish, Modifier.fillMaxWidth(), enabled = checkedCount > 0,

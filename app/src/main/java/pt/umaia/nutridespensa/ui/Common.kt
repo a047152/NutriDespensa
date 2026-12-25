@@ -51,9 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -146,10 +148,13 @@ fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable 
 
 /** Ação em texto na barra superior («Definições», «Editar nome», «1 de 2»). */
 @Composable
-fun TopAction(text: String, onClick: (() -> Unit)? = null) {
+fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Label, onClick: (() -> Unit)? = null) {
     if (onClick == null) Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Muted, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(horizontal = 10.dp))
-    else TextButton(onClick = onClick) { Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Label, fontWeight = FontWeight.SemiBold) }
+    else TextButton(onClick = onClick) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = color, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 /** Faixa «Sem rede» (estado offline transversal). */
@@ -243,6 +248,13 @@ fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 
 // ---------------------------------------------------------------- Campos
 
+/** Chama [action] quando o utilizador sai do campo, para só mostrar erros depois de ele acabar de escrever. */
+@Composable
+fun Modifier.onLeave(action: () -> Unit): Modifier {
+    var hadFocus by remember { mutableStateOf(false) }
+    return onFocusChanged { if (it.hasFocus) hadFocus = true else if (hadFocus) { hadFocus = false; action() } }
+}
+
 /**
  * Campo de texto com a etiqueta por cima (como no desenho).
  * [warning] pinta o campo a laranja e mostra o motivo por baixo (campos por confirmar, 07b).
@@ -317,7 +329,9 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
             .background(if (selected) Nd.GreenSoft else Color.White)
             .border(1.dp, if (selected) Nd.Green else Nd.Border, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 18.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) Nd.GreenDark else Nd.Text)
     }
@@ -357,7 +371,7 @@ fun Tag(text: String, color: Color = Nd.Text, border: Color = Nd.Border, backgro
     }
 }
 
-/** Etiqueta verde-clara (ex.: «Lido do rótulo · por 100 g»). */
+/** Etiqueta verde-clara (ex.: «ativa» na lista de dietas). */
 @Composable
 fun SoftTag(text: String) = Tag(text, color = Nd.GreenDark, border = Nd.Border, background = Nd.GreenSoft)
 
@@ -393,6 +407,19 @@ fun WarnBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
         modifier.fillMaxWidth()
             .background(Nd.OrangeBg, RoundedCornerShape(10.dp))
             .border(1.5.dp, Nd.Orange, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        content = content,
+    )
+}
+
+/** Caixa verde para dizer que correu bem (ex.: e-mail de recuperação enviado). */
+@Composable
+fun SuccessBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth()
+            .background(Nd.GreenSoft, RoundedCornerShape(10.dp))
+            .border(1.5.dp, Nd.Green, RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content,
