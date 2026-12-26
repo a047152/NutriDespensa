@@ -34,7 +34,7 @@ object Nd {
     val OrangeBg = Color(0xFFFFF1E5)
     val OrangeField = Color(0xFFFFF6EF)
 
-    /** Faixa «Sem rede». */
+    /** Faixa “Sem rede”. */
     val OfflineBg = Color(0xFFEEF1F5)
     val OfflineBorder = Color(0xFF5B6B7D)
     val OfflineText = Color(0xFF2C3A4A)

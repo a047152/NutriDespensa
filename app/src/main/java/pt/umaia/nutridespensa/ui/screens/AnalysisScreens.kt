@@ -185,7 +185,9 @@ fun SuggestionsScreen(
                     Tag(s.type.label)
                     s.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.Orange) }
                     Text(s.title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink, fontWeight = FontWeight.Bold)
-                    Text("${s.originLabel} · ${s.effect}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    val (main, rest) = s.effectParts()
+                    Text(main, style = MaterialTheme.typography.titleMedium, color = Nd.GreenDark)
+                    Text((listOf(s.originLabel) + rest).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         PrimaryButton("Aplicar", {
                             // Só ao adicionar é que a refeição é uma escolha; numa troca é sempre a do alimento.

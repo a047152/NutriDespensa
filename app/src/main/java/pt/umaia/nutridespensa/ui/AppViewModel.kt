@@ -56,7 +56,7 @@ data class ProductDraft(
     val packageAmount: Double? = null,
     val packageUnit: String = "g",
     val quantity: Int = 1,
-    /** Só com «Já tenho»: embalagens a comprar além das que há em casa. */
+    /** Só com “Já tenho”: embalagens a comprar além das que há em casa. */
     val extraToBuy: Int = 0,
     val inCart: Boolean = false,
     /** true enquanto o peso for o que a app detetou (rótulo ou Open Food Facts). */
@@ -74,7 +74,7 @@ data class ProductDraft(
     val engine: String? = null,
 )
 
-/** Refaz as contas a partir do produto original: a nova unidade vai para «Tenho» ou para «Por comprar». */
+/** Refaz as contas a partir do produto original: a nova unidade vai para “Tenho” ou para “Por comprar”. */
 fun ProductDraft.addAgainTo(stock: Stock): ProductDraft {
     val m = StockRules.addAgain(repeatedOf ?: return this, stock)
     return copy(stock = m.product.stock, quantity = m.product.quantity, extraToBuy = m.product.extraToBuy,
@@ -357,7 +357,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun addShoppingItem(name: String) = repo?.addShoppingItem(name)
     fun setInCart(p: Product, on: Boolean) = repo?.saveStock(p.copy(inCart = on))
 
-    /** «Compras feitas»: os produtos marcados passam a «Tenho» e os itens à mão marcados saem da lista. Devolve a mensagem a mostrar. */
+    /** “Compras feitas”: os produtos marcados passam a “Tenho” e os itens à mão marcados saem da lista. Devolve a mensagem a mostrar. */
     fun finishShopping(): String? {
         val r = repo ?: return null
         val bought = StockRules.finishShopping(products.value)

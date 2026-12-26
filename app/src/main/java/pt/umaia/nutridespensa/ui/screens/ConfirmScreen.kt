@@ -99,7 +99,7 @@ fun ConfirmScreen(
     }
     // O peso é opcional, mas se for escrito tem de ser um número válido.
     val packageInvalid = packageText.isNotBlank() && (parseNum(packageText) ?: 0.0) <= 0
-    // «Falta o nome» só aparece depois de mexer no campo (o botão de guardar já o diz desde o início).
+    // “Falta o nome” só aparece depois de mexer no campo (o botão de guardar já o diz desde o início).
     var nameTouched by remember { mutableStateOf(false) }
     var portion by remember { mutableStateOf("") }
     var cloudDialog by remember { mutableStateOf(false) }

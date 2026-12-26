@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.callbackFlow
  *
  * As escritas não esperam pelo servidor: o Firestore guarda-as na cache local e envia-as
  * quando houver rede. Os listeners usam MetadataChanges.INCLUDE para saber, por documento,
- * se ainda há escritas pendentes (hasPendingWrites → «Por sincronizar»).
+ * se ainda há escritas pendentes (hasPendingWrites → “Por sincronizar”).
  */
 class Repository(private val uid: String, private val db: FirebaseFirestore = FirebaseFirestore.getInstance()) {
 

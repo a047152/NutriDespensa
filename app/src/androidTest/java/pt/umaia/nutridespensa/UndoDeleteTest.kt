@@ -70,7 +70,7 @@ class UndoDeleteTest {
         show()
         delete("Atum")
         assertEquals(listOf("Arroz", "Massa"), products.map { it.name })
-        rule.onNodeWithText("«Atum» apagado").assertIsDisplayed()
+        rule.onNodeWithText("“Atum” apagado").assertIsDisplayed()
 
         rule.onNodeWithText("Anular").performClick()
         rule.waitForIdle()
@@ -83,7 +83,7 @@ class UndoDeleteTest {
     @Test fun trashButtonAsksBeforeDeleting() {
         show()
         rule.onNodeWithContentDescription("Apagar Atum").performClick()
-        rule.onNodeWithText("Apagar «Atum»?").assertIsDisplayed()
+        rule.onNodeWithText("Apagar “Atum”?").assertIsDisplayed()
         rule.onNodeWithText("Cancelar").performClick()
         assertEquals(3, products.size)
 
@@ -91,13 +91,13 @@ class UndoDeleteTest {
         rule.onNodeWithText("Apagar").performClick()
         rule.waitForIdle()
         assertEquals(listOf("Arroz", "Massa"), products.map { it.name })
-        rule.onNodeWithText("«Atum» apagado").assertIsDisplayed()
+        rule.onNodeWithText("“Atum” apagado").assertIsDisplayed()
     }
 
     @Test fun cartButtonAsksBeforeMovingToTheShoppingList() {
         show()
         rule.onNodeWithContentDescription("Atum acabou, adicionar à lista de compras").performClick()
-        rule.onNodeWithText("«Atum» acabou?").assertIsDisplayed()
+        rule.onNodeWithText("“Atum” acabou?").assertIsDisplayed()
         rule.onNodeWithText("Cancelar").performClick()
         assertEquals(emptyList<String>(), ranOut)
 
@@ -143,7 +143,7 @@ class UndoDeleteTest {
             }
         }
         rule.onNodeWithContentDescription("Apagar Guardanapos").performClick()
-        rule.onNodeWithText("Apagar «Guardanapos»?").assertIsDisplayed()
+        rule.onNodeWithText("Apagar “Guardanapos”?").assertIsDisplayed()
         rule.onNodeWithText("Cancelar").performClick()
         rule.waitForIdle()
         assertEquals(emptyList<String>(), deleted)

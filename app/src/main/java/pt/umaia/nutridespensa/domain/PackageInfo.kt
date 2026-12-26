@@ -82,7 +82,7 @@ enum class Measure(val label: String, val base: String, val factor: Double) {
     }
 }
 
-/** Mudanças entre «Tenho» e «Por comprar». O mesmo produto pode estar nos dois ao mesmo tempo. */
+/** Mudanças entre “Tenho” e “Por comprar”. O mesmo produto pode estar nos dois ao mesmo tempo. */
 object StockRules {
     const val MAX = 99
     private fun plus(a: Int, b: Int) = (a + b).coerceAtMost(MAX)
@@ -92,7 +92,7 @@ object StockRules {
         if (p.stock == Stock.TO_BUY) p.copy(stock = Stock.HAVE, extraToBuy = 0, inCart = false)
         else p.copy(quantity = plus(p.quantity, p.extraToBuy), extraToBuy = 0, inCart = false)
 
-    /** Botões «−» e «+» da despensa: mais ou menos uma embalagem, nunca abaixo de 1. */
+    /** Botões “−” e “+” da despensa: mais ou menos uma embalagem, nunca abaixo de 1. */
     fun changeQuantity(p: Product, delta: Int): Product = p.copy(quantity = (p.quantity + delta).coerceIn(1, MAX))
 
     /** Acabou em casa: passa a estar só por comprar. */
@@ -100,7 +100,7 @@ object StockRules {
         if (p.stock == Stock.TO_BUY) p
         else p.copy(stock = Stock.TO_BUY, quantity = if (p.extraToBuy > 0) p.extraToBuy else p.quantity, extraToBuy = 0, inCart = false)
 
-    /** «Compras feitas»: só os produtos marcados na lista passam para a despensa. */
+    /** “Compras feitas”: só os produtos marcados na lista passam para a despensa. */
     fun finishShopping(products: List<Product>): List<Product> =
         products.filter { it.inCart && it.unitsToBuy > 0 }.map(::bought)
 
@@ -108,10 +108,10 @@ object StockRules {
 
     /** O que fazer quando se lê o código de um produto que já existe na despensa. */
     fun addAgain(p: Product, adding: Stock): Merge = when {
-        // Já há em casa e quer comprar mais: continua em «Tenho» e entra também em «Por comprar».
+        // Já há em casa e quer comprar mais: continua em “Tenho” e entra também em “Por comprar”.
         p.stock == Stock.HAVE && adding == Stock.TO_BUY -> {
             val n = plus(p.extraToBuy, 1)
-            Merge(p.copy(extraToBuy = n), "Já tens ${p.quantity} em casa. Fica também em «Por comprar»: $n.")
+            Merge(p.copy(extraToBuy = n), "Já tens ${p.quantity} em casa. Fica também em “Por comprar”: $n.")
         }
         p.stock == adding -> {
             val n = plus(p.quantity, 1)

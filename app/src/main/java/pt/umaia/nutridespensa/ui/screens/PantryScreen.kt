@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.listItem
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.width
 import pt.umaia.nutridespensa.domain.StockRules
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
@@ -79,7 +82,7 @@ fun productAmountText(p: Product): String? {
     }
 }
 
-/** 08 Despensa — só o que há em casa («Tenho»). O que falta comprar está na lista de compras. */
+/** 08 Despensa — só o que há em casa (“Tenho”). O que falta comprar está na lista de compras. */
 @Composable
 fun PantryScreen(
     products: List<Product>,
@@ -111,27 +114,32 @@ fun PantryScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
                 items(filtered, key = { it.id }) { p ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onEdit(p) }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name + (p.brand?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold, color = Nd.Ink)
-                            productAmountText(p)?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.GreenDark)
+                    Column(Modifier.listItem(this)) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onEdit(p) }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(p.name + (p.brand?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                                productAmountText(p)?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.GreenDark)
+                                }
+                                // O que falta sincronizar aparece só na faixa “Sem rede”, para a linha não piscar a cada toque.
+                                Text(productSubtitle(p), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                             }
-                            // O que falta sincronizar aparece só na faixa «Sem rede», para a linha não piscar a cada toque.
-                            Text(productSubtitle(p), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                            // Com 1 unidade o “−” fica apagado: para dizer que acabou há o carrinho.
+                            RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.name}", enabled = p.quantity > 1) { onQuantity(p, -1) }
+                            // Muda logo, sem animação: toca-se muitas vezes seguidas.
+                            Text("${p.quantity}", Modifier.width(24.dp), style = MaterialTheme.typography.titleSmall, color = Nd.Ink,
+                                textAlign = TextAlign.Center, maxLines = 1)
+                            RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.name}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
+                            // Acabou: sai da despensa e vai para a lista de compras.
+                            RowAction(R.drawable.ic_add_to_cart, "${p.name} acabou, adicionar à lista de compras") { ranOut = p }
+                            RowAction(R.drawable.ic_delete, "Apagar ${p.name}", tint = Nd.Muted) { deleting = p }
                         }
-                        // Com 1 unidade o «−» fica apagado: para dizer que acabou há o carrinho.
-                        RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.name}", enabled = p.quantity > 1) { onQuantity(p, -1) }
-                        RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.name}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
-                        // Acabou: sai da despensa e vai para a lista de compras.
-                        RowAction(R.drawable.ic_add_to_cart, "${p.name} acabou, adicionar à lista de compras") { ranOut = p }
-                        RowAction(R.drawable.ic_delete, "Apagar ${p.name}", tint = Nd.Muted) { deleting = p }
+                        Divider()
                     }
-                    Divider()
                 }
                 if (filtered.isEmpty()) item {
                     Text("Nada encontrado.", modifier = Modifier.padding(vertical = 16.dp), color = Nd.Muted)
@@ -151,7 +159,7 @@ fun PantryScreen(
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Apagar «${p.name}»?") },
+            title = { Text("Apagar “${p.name}”?") },
             text = {
                 Text("O produto sai da despensa, incluindo os valores nutricionais." +
                     if (p.extraToBuy > 0) " Também sai da lista de compras." else "")
@@ -163,7 +171,7 @@ fun PantryScreen(
     ranOut?.let { p ->
         AlertDialog(
             onDismissRequest = { ranOut = null },
-            title = { Text("«${p.name}» acabou?") },
+            title = { Text("“${p.name}” acabou?") },
             text = { Text("Sai da despensa e passa para a lista de compras.") },
             confirmButton = { TextButton(onClick = { ranOut = null; onRanOut(p) }) { Text("Adicionar à lista") } },
             dismissButton = { TextButton(onClick = { ranOut = null }) { Text("Cancelar") } },

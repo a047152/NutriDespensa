@@ -376,17 +376,17 @@ class MessageTextTest {
     private fun product(name: String) = Product(name, name, per100 = Nutrients(), source = Source.MANUAL, stock = Stock.HAVE)
 
     @Test fun saysWhereTheProductWasSaved() {
-        assertEquals("«Atum» guardado na despensa", MessageText.saved("Atum", Stock.HAVE, editing = false))
-        assertEquals("«Atum» guardado na lista de compras", MessageText.saved("Atum", Stock.TO_BUY, editing = false))
-        assertEquals("Alterações guardadas em «Atum»", MessageText.saved("Atum", Stock.HAVE, editing = true))
-        assertEquals("«Atum» passou para a lista de compras", MessageText.ranOut("Atum"))
+        assertEquals("“Atum” guardado na despensa", MessageText.saved("Atum", Stock.HAVE, editing = false))
+        assertEquals("“Atum” guardado na lista de compras", MessageText.saved("Atum", Stock.TO_BUY, editing = false))
+        assertEquals("Alterações guardadas em “Atum”", MessageText.saved("Atum", Stock.HAVE, editing = true))
+        assertEquals("“Atum” passou para a lista de compras", MessageText.ranOut("Atum"))
     }
 
     @Test fun countsDeletedProductsAndShortensLongNames() {
-        assertEquals("«Atum» apagado", MessageText.deleted(listOf(product("Atum"))))
-        assertEquals("«Atum» removido da dieta", MessageText.removed("Atum"))
+        assertEquals("“Atum” apagado", MessageText.deleted(listOf(product("Atum"))))
+        assertEquals("“Atum” removido da dieta", MessageText.removed("Atum"))
         assertEquals("2 produtos apagados", MessageText.deleted(listOf(product("Atum"), product("Arroz"))))
-        assertEquals("«" + "a".repeat(39) + "…» apagado", MessageText.deleted(listOf(product("a".repeat(80)))))
+        assertEquals("“" + "a".repeat(39) + "…” apagado", MessageText.deleted(listOf(product("a".repeat(80)))))
     }
 
     @Test fun shoppingDoneSeparatesProductsFromManualItems() {
@@ -462,7 +462,7 @@ class SubstituteTest {
         val turkey = p("Peru", 105.0, 2.0, 0.0, 22.0)
         val e = engine(tuna, turkey, chicken, rice)
         val o = e.options(diet(tuna to 100.0, rice to 80.0), 0, 0, max = 6)
-        // «Frango» está por comprar e o arroz já está na refeição: só sobra o peru.
+        // “Frango” está por comprar e o arroz já está na refeição: só sobra o peru.
         assertEquals(listOf("Peru"), o.map { it.foodId })
         assertNull(o.single().reason)
         assertEquals(listOf("Peru", "Arroz"), o.single().result.allItems.map { it.name })
@@ -595,5 +595,33 @@ class ExcessTest {
         val e = engine(150.0)
         val first = e.suggest(diet).first()
         assertTrue(e.suggest(diet, ignored = setOf(first.key)).none { it.key == first.key })
+    }
+}
+
+class AccountRulesTest {
+    @Test fun emailMustLookLikeAnAddress() {
+        assertNull(AccountRules.emailError(" ana@exemplo.pt "))
+        listOf("", "ana", "ana@", "ana@exemplo", "ana @exemplo.pt", "@exemplo.pt", "a@b@c.pt").forEach { assertNotNull(it, AccountRules.emailError(it)) }
+    }
+
+    @Test fun passwordNeedsSixCharactersAndAnEqualConfirmation() {
+        assertNotNull(AccountRules.passwordError("12345"))
+        assertNull(AccountRules.passwordError("123456"))
+        assertEquals("Repete a palavra-passe.", AccountRules.confirmError("abcdef", ""))
+        assertEquals("As palavras-passe não são iguais.", AccountRules.confirmError("abcdef", "abcdeF"))
+        assertNull(AccountRules.confirmError("abcdef", "abcdef"))
+    }
+}
+
+class SuggestionTextTest {
+    private fun suggestion(effect: String, reason: String? = null) =
+        Suggestion(SuggestionType.REPLACE, "A → B", "Da despensa", effect, "", Diet.empty("d", "D"), reason = reason)
+
+    @Test fun highlightsTheNutrientBeingFixed() {
+        assertEquals("−264 kcal" to listOf("−5,4 g proteína", "−60 g carboidratos"), suggestion("−264 kcal, −5,4 g proteína, −60 g carboidratos").effectParts())
+        assertEquals("+20 g proteína" to listOf("+90 kcal"), suggestion("+20 g proteína, +90 kcal").effectParts())
+        // Trocar um alimento que acabou não corrige nenhum nutriente: destaca a energia.
+        assertEquals("+12 kcal" to listOf("−1,5 g proteína"), suggestion("−1,5 g proteína, +12 kcal", "Não tens A").effectParts())
+        assertEquals("nutrientes iguais" to emptyList<String>(), suggestion("nutrientes iguais", "Não tens A").effectParts())
     }
 }

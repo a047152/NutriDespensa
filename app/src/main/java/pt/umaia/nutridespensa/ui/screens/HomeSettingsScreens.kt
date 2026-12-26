@@ -64,6 +64,10 @@ fun alertText(c: NutrientCheck): String {
     else "${c.nutrient.label} acima da meta: +$amount $unit"
 }
 
+/** Verde, ou laranja quando já passa da meta. As faltas ficam verdes: a barra curta já as mostra. */
+private fun barColor(checks: List<NutrientCheck>, n: Nutrient) =
+    if (checks.any { it.nutrient == n && it.status == Status.EXCESS }) Nd.Orange else Nd.Green
+
 /** 04 Início — estado do dia e atalhos. */
 @Composable
 fun HomeScreen(
@@ -84,7 +88,7 @@ fun HomeScreen(
         ) {
             if (diet == null || diet.isEmpty) {
                 if (diet != null) InfoBox {
-                    Text("«${diet.name}» ainda está vazia.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                    Text("“${diet.name}” ainda está vazia.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
                     Text("Adiciona alimentos para veres como fica face às metas.",
                         style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     PrimaryButton("Adicionar alimentos", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
@@ -110,13 +114,16 @@ fun HomeScreen(
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    ThinBar((totals[Nutrient.KCAL] / targets.kcal).toFloat(), Nd.Green)
-                    Text(
-                        "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)}/${fmt(targets.protein, 0)} g · " +
-                            "Carboidratos ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
-                            "Gordura ${fmt(totals[Nutrient.FAT], 0)}/${fmt(targets.fat, 0)} g",
-                        style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
-                    )
+                    ThinBar((totals[Nutrient.KCAL] / targets.kcal).toFloat(), barColor(checks, Nutrient.KCAL))
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(Nutrient.PROTEIN to targets.protein, Nutrient.CARBS to targets.carbs, Nutrient.FAT to targets.fat).forEach { (n, target) ->
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(n.label, style = MaterialTheme.typography.labelSmall, color = Nd.Label, maxLines = 1)
+                                ThinBar(if (target <= 0) 0f else (totals[n] / target).toFloat(), barColor(checks, n))
+                                Text("${fmt(totals[n], 0)}/${fmt(target, 0)} g", style = MaterialTheme.typography.labelSmall, color = Nd.Muted, maxLines = 1)
+                            }
+                        }
+                    }
                 }
                 val missing = catalog.missingNames(diet)
                 MissingBox(missing)

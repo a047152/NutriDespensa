@@ -44,6 +44,16 @@ data class Suggestion(
         return copy(result = result.copy(meals = meals), mealIdx = index, changeText = "$changeText · ${result.meals[index].name}")
     }
 
+    /**
+     * O número que mais interessa, para destacar, e os outros. É o nutriente que se quer corrigir;
+     * na troca de um alimento que acabou, que não corrige nenhum, são as kcal.
+     */
+    fun effectParts(): Pair<String, List<String>> {
+        val parts = effect.split(", ")
+        val main = (if (reason != null) parts.firstOrNull { it.endsWith(" kcal") } else null) ?: parts.first()
+        return main to (parts - main)
+    }
+
     /** Identificador estável para "Ignorar". */
     val key get() = "$type|$title" + (reason?.let { "|$it" } ?: "")
 }
@@ -120,7 +130,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
 
     /**
      * Os alimentos mais parecidos para trocar um item, haja ou não em casa. O primeiro é o melhor.
-     * Só entram produtos «Tenho» e a tabela genérica, e nunca o que já está na mesma refeição.
+     * Só entram produtos “Tenho” e a tabela genérica, e nunca o que já está na mesma refeição.
      */
     fun options(diet: Diet, mealIdx: Int, itemIdx: Int, max: Int = MAX_OPTIONS): List<Suggestion> {
         val item = diet.meals.getOrNull(mealIdx)?.items?.getOrNull(itemIdx) ?: return emptyList()

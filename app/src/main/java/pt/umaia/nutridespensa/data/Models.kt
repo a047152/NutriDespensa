@@ -157,11 +157,11 @@ data class Product(
     /** Conteúdo de uma embalagem, em [packageUnit] ("g" ou "ml"). Null = desconhecido. */
     val packageAmount: Double? = null,
     val packageUnit: String = "g",
-    /** Quantas embalagens iguais (as que se tem, ou as que faltam se estiver «Por comprar»). */
+    /** Quantas embalagens iguais (as que se tem, ou as que faltam se estiver “Por comprar”). */
     val quantity: Int = 1,
-    /** Só para produtos «Tenho»: quantas embalagens se quer comprar além das que já há em casa. */
+    /** Só para produtos “Tenho”: quantas embalagens se quer comprar além das que já há em casa. */
     val extraToBuy: Int = 0,
-    /** Marcado na lista de compras. Só passa a «Tenho» com «Compras feitas». */
+    /** Marcado na lista de compras. Só passa a “Tenho” com “Compras feitas”. */
     val inCart: Boolean = false,
     val pendingSync: Boolean = false,
 ) {

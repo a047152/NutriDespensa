@@ -58,7 +58,7 @@ data class NutrientCheck(
         else -> Analyzer.over(value, target) > Analyzer.MUCH_EXCESS_G
     }
 
-    /** Texto do estado: «Falta», «OK», «Excede» ou «Excede muito». */
+    /** Texto do estado: “Falta”, “OK”, “Excede” ou “Excede muito”. */
     val label get() = if (muchExcess) "Excede muito" else status.label
 
     /** Desvio relativo, usado para escolher a maior falta/excesso. */
@@ -72,8 +72,8 @@ fun List<NutrientCheck>.alerts() = filter { it.status != Status.OK && !(it.nutri
  * Compara os totais do dia com as metas.
  * Falta (energia, proteína, carboidratos, gordura): mais de 10 % abaixo da meta. Fibra: abaixo do mínimo.
  * Excesso, em quantidade fixa acima da meta:
- * - proteína, carboidratos e gordura: 10 g ou mais; mais de 30 g é «Excede muito»;
- * - sal: mais de 1 g; 5 g ou mais é «Excede muito»;
+ * - proteína, carboidratos e gordura: 10 g ou mais; mais de 30 g é “Excede muito”;
+ * - sal: mais de 1 g; 5 g ou mais é “Excede muito”;
  * - energia: mais de 100 kcal. A fibra nunca excede.
  */
 object Analyzer {
@@ -86,7 +86,7 @@ object Analyzer {
 
     /**
      * Quanto passa da meta, com os valores arredondados como aparecem no ecrã (sem casas decimais a partir de 10).
-     * Assim «97 / 87 g» conta sempre como 10 g a mais. No sal, que tem casas decimais, as comparações levam
+     * Assim “97 / 87 g” conta sempre como 10 g a mais. No sal, que tem casas decimais, as comparações levam
      * uma folga de 1e-6, porque 6,1 − 5,1 pode dar 0,9999… ou 1,0000…1.
      */
     fun over(value: Double, target: Double): Double = shown(value) - shown(target)

@@ -75,7 +75,7 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
     var menuOpen by remember { mutableStateOf(false) }
 
     val ageN = age.toIntOrNull()
-    // Cada erro só aparece depois de sair do campo, ou ao tocar em «Seguinte».
+    // Cada erro só aparece depois de sair do campo, ou ao tocar em “Seguinte”.
     var ageLeft by remember { mutableStateOf(false) }
     var heightLeft by remember { mutableStateOf(false) }
     var weightLeft by remember { mutableStateOf(false) }

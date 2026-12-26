@@ -1,5 +1,18 @@
 package pt.umaia.nutridespensa.ui
 
+import pt.umaia.nutridespensa.ui.screens.SignedOutScreens
+import pt.umaia.nutridespensa.ui.screens.SplashScreen
+import pt.umaia.nutridespensa.ui.screens.SPLASH_MILLIS
+import pt.umaia.nutridespensa.data.Diet
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.background
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.graphics.Color
@@ -47,7 +60,6 @@ import pt.umaia.nutridespensa.ui.screens.DayEditorScreen
 import pt.umaia.nutridespensa.ui.screens.DaysScreen
 import pt.umaia.nutridespensa.ui.screens.GoalsScreen
 import pt.umaia.nutridespensa.ui.screens.HomeScreen
-import pt.umaia.nutridespensa.ui.screens.LoginScreen
 import pt.umaia.nutridespensa.ui.screens.PantryScreen
 import pt.umaia.nutridespensa.ui.screens.ProfileScreen
 import pt.umaia.nutridespensa.ui.screens.SettingsScreen
@@ -87,8 +99,10 @@ private val tabs = listOf(
 )
 
 /** Ecrãs onde aparece a barra inferior, e a que separador pertencem. */
-private fun tabFor(route: String?): String? = when (route) {
-    Routes.HOME, Routes.SUGGESTIONS, Routes.COMPARE -> Routes.HOME
+private fun tabFor(route: String?, suggestionsFrom: String): String? = when (route) {
+    Routes.HOME -> Routes.HOME
+    // As sugestões abrem-se do Início ou de uma dieta: fica marcado o separador de onde se veio.
+    Routes.SUGGESTIONS, Routes.COMPARE -> suggestionsFrom
     Routes.PANTRY -> Routes.PANTRY
     Routes.DAYS, Routes.DAY, Routes.ANALYSIS -> Routes.DAYS
     Routes.SHOPPING -> Routes.SHOPPING
@@ -101,6 +115,22 @@ fun NutriApp(vm: AppViewModel) {
     val online by vm.online.collectAsStateWithLifecycle()
     val pending by vm.pendingWrites.collectAsStateWithLifecycle()
 
+    // Arranque: a logo fica até a leitura do código de barras acabar e se saber se há sessão iniciada.
+    var minimumShown by rememberSaveable { mutableStateOf(false) }
+    var started by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!minimumShown) { delay(SPLASH_MILLIS); minimumShown = true } }
+    LaunchedEffect(minimumShown, session) { if (minimumShown && session != Session.Loading) started = true }
+
+    Box(Modifier.fillMaxSize().background(Color.White)) {
+        if (started) AppContent(vm, session, online, pending)
+        AnimatedVisibility(!started, enter = EnterTransition.None, exit = fadeOut(tween(300))) {
+            SplashScreen(if (minimumShown && !online) "A carregar o perfil. Na primeira entrada é preciso rede." else null)
+        }
+    }
+}
+
+@Composable
+private fun AppContent(vm: AppViewModel, session: Session, online: Boolean, pending: Int) {
     Scaffold(Modifier.fillMaxSize(), containerColor = Color.White) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (!online) OfflineBanner(pending)
@@ -112,7 +142,7 @@ fun NutriApp(vm: AppViewModel) {
                             if (!online) Text("A carregar o perfil. Na primeira entrada é preciso rede.", Modifier.padding(16.dp))
                         }
                     }
-                    Session.SignedOut -> LoginScreen(online)
+                    Session.SignedOut -> SignedOutScreens(online)
                     is Session.SignedIn ->
                         if (s.doc?.onboarded == true) MainNav(vm, online, s)
                         else Onboarding(vm, s)
@@ -145,7 +175,13 @@ private fun Onboarding(vm: AppViewModel, s: Session.SignedIn) {
 private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
-    val currentTab = tabFor(entry?.destination?.route)
+    var suggestionsFrom by rememberSaveable { mutableStateOf(Routes.HOME) }
+    val currentTab = tabFor(entry?.destination?.route, suggestionsFrom)
+    fun openSuggestions(diet: Diet, from: String, route: String = Routes.SUGGESTIONS) {
+        suggestionsFrom = from
+        vm.openSuggestions(diet)
+        nav.navigate(route)
+    }
     val messages = rememberMessages()
 
     val doc = s.doc!!
@@ -168,7 +204,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 HomeScreen(
                     diet = activeDiet, targets = targets, catalog = catalog,
                     onSettings = { nav.navigate(Routes.SETTINGS) },
-                    onSuggestions = { d -> vm.openSuggestions(d); nav.navigate(Routes.SUGGESTIONS) },
+                    onSuggestions = { d -> openSuggestions(d, Routes.HOME) },
                     onBuildDay = {
                         val d = activeDiet
                         if (d != null) nav.navigate(Routes.day(d.id))
@@ -287,7 +323,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         vm.updateItem(diet, mi, ii, new)
                         messages.showWithUndo(MessageText.replaced(old.name, new.name)) { vm.undoReplace(diet.id, mi, ii, old, new) }
                     },
-                    onSubstitutes = { vm.openSuggestions(diet); nav.navigate(Routes.SUGGESTIONS) },
+                    onSubstitutes = { openSuggestions(diet, Routes.DAYS) },
                     onNewProductToBuy = { barcode ->
                         if (barcode) nav.navigate(Routes.capture(CaptureMode.BARCODE, Stock.TO_BUY))
                         else { vm.startManual(Stock.TO_BUY); nav.navigate(Routes.confirm(false)) }
@@ -305,8 +341,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         SuggestionEngine(catalog, targets).suggest(ss.working, ss.ignored).size
                     },
                     onBack = { nav.popBackStack() },
-                    onSuggestions = { vm.openSuggestions(diet); nav.navigate(Routes.SUGGESTIONS) },
-                    onCompare = { vm.openSuggestions(diet); nav.navigate(Routes.COMPARE) },
+                    onSuggestions = { openSuggestions(diet, Routes.DAYS) },
+                    onCompare = { openSuggestions(diet, Routes.DAYS, Routes.COMPARE) },
                 )
             }
             composable(Routes.SUGGESTIONS) {
@@ -362,7 +398,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     val on = currentTab == t.route
                     NavigationBarItem(
                         selected = on,
-                        onClick = { goToTab(nav, t.route) },
+                        // Tocar no separador já marcado volta ao primeiro ecrã dele.
+                        onClick = { if (on) backToTabStart(nav, t.route) else goToTab(nav, t.route) },
                         icon = { Icon(t.icon(), contentDescription = null) },
                         label = { Text(t.label, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
@@ -381,6 +418,14 @@ private fun goToTab(nav: NavHostController, route: String) {
         popUpTo(Routes.HOME) { saveState = route != Routes.HOME }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+private fun backToTabStart(nav: NavHostController, route: String) {
+    // Se se chegou aqui sem passar pelo primeiro ecrã (ex.: do Início direto para a dieta), abre-o de novo.
+    if (!nav.popBackStack(route, inclusive = false)) nav.navigate(route) {
+        popUpTo(Routes.HOME)
+        launchSingleTop = true
     }
 }
 

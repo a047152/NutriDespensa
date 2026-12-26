@@ -25,19 +25,19 @@ object MessageText {
     private fun short(name: String) = name.trim().let { if (it.length > 40) it.take(39).trimEnd() + "…" else it }
 
     fun saved(name: String, stock: Stock, editing: Boolean): String = when {
-        editing -> "Alterações guardadas em «${short(name)}»"
-        stock == Stock.HAVE -> "«${short(name)}» guardado na despensa"
-        else -> "«${short(name)}» guardado na lista de compras"
+        editing -> "Alterações guardadas em “${short(name)}”"
+        stock == Stock.HAVE -> "“${short(name)}” guardado na despensa"
+        else -> "“${short(name)}” guardado na lista de compras"
     }
 
-    fun ranOut(name: String): String = "«${short(name)}» passou para a lista de compras"
+    fun ranOut(name: String): String = "“${short(name)}” passou para a lista de compras"
 
-    fun removed(name: String): String = "«${short(name)}» removido da dieta"
+    fun removed(name: String): String = "“${short(name)}” removido da dieta"
 
-    fun replaced(old: String, new: String): String = "«${short(old)}» trocado por «${short(new)}»"
+    fun replaced(old: String, new: String): String = "“${short(old)}” trocado por “${short(new)}”"
 
     fun deleted(products: List<Product>): String =
-        if (products.size == 1) "«${short(products[0].name)}» apagado" else "${products.size} produtos apagados"
+        if (products.size == 1) "“${short(products[0].name)}” apagado" else "${products.size} produtos apagados"
 
     /** Os itens à mão não vão para a despensa: só saem da lista. */
     fun shoppingDone(products: Int, manual: Int): String = listOfNotNull(
@@ -57,7 +57,7 @@ object MessageText {
 /** Mostra uma mensagem de cada vez; a mais recente substitui a anterior, sem fila de espera. */
 class Messages(val host: SnackbarHostState, private val scope: CoroutineScope) {
     private var job: Job? = null
-    /** Apagados enquanto a mensagem está visível: «Anular» repõe todos, não só o último. */
+    /** Apagados enquanto a mensagem está visível: “Anular” repõe todos, não só o último. */
     private val deleted = mutableListOf<Product>()
 
     fun show(text: String) {

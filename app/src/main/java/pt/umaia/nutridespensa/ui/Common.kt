@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -146,7 +150,7 @@ fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable 
     }
 }
 
-/** Ação em texto na barra superior («Definições», «Editar nome», «1 de 2»). */
+/** Ação em texto na barra superior (“Definições”, “Editar nome”, “1 de 2”). */
 @Composable
 fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Label, onClick: (() -> Unit)? = null) {
     if (onClick == null) Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Muted, fontWeight = FontWeight.SemiBold,
@@ -157,7 +161,7 @@ fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Label, 
     }
 }
 
-/** Faixa «Sem rede» (estado offline transversal). */
+/** Faixa “Sem rede” (estado offline transversal). */
 @Composable
 fun OfflineBanner(pending: Int) {
     Box(
@@ -225,9 +229,9 @@ fun SecondaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled:
 fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
     SecondaryButton(onClick, modifier, enabled) { Text(text, style = MaterialTheme.typography.labelLarge) }
 
-/** Botão neutro (ex.: «Continuar com Google»): contorno cinzento, texto escuro. */
+/** Botão neutro (ex.: “Continuar com Google”): contorno cinzento, texto escuro. */
 @Composable
-fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, leading: (@Composable () -> Unit)? = null) {
     val source = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick, enabled = enabled, modifier = modifier.pressScale(source).heightIn(min = 44.dp),
@@ -235,10 +239,13 @@ fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         contentPadding = ButtonPadding,
         border = BorderStroke(1.5.dp, Nd.Border),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.Ink, disabledContentColor = Nd.Muted),
-    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    ) {
+        if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
 }
 
-/** Ligação em texto verde (ex.: «Esqueci-me da palavra-passe»). */
+/** Ligação em texto verde (ex.: “Esqueci-me da palavra-passe”). */
 @Composable
 fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Nd.GreenDark) {
     TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
@@ -337,7 +344,7 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Contador «−  2  +» para o número de embalagens. */
+/** Contador “−  2  +” para o número de embalagens. */
 @Composable
 fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange = 1..99) {
     @Composable
@@ -371,7 +378,7 @@ fun Tag(text: String, color: Color = Nd.Text, border: Color = Nd.Border, backgro
     }
 }
 
-/** Etiqueta verde-clara (ex.: «ativa» na lista de dietas). */
+/** Etiqueta verde-clara (ex.: “ativa” na lista de dietas). */
 @Composable
 fun SoftTag(text: String) = Tag(text, color = Nd.GreenDark, border = Nd.Border, background = Nd.GreenSoft)
 
@@ -427,7 +434,7 @@ fun SuccessBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
     )
 }
 
-/** Texto de aviso com a primeira parte a negrito: «3 campos por confirmar. A foto…». */
+/** Texto de aviso com a primeira parte a negrito: “3 campos por confirmar. A foto…”. */
 @Composable
 fun WarnText(bold: String, rest: String) = Text(
     buildAnnotatedString {
@@ -438,10 +445,36 @@ fun WarnText(bold: String, rest: String) = Text(
     color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall,
 )
 
-/** Título pequeno de secção (ex.: «Pequeno-almoço», «Adicionar produto»). */
+/** Título pequeno de secção (ex.: “Pequeno-almoço”, “Adicionar produto”). */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
     Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Label, modifier = modifier)
+
+/**
+ * Mantém a lista onde está quando a ordem ou o número de linhas ([keys]) muda. Sem isto, se a primeira linha
+ * visível mudar de lugar, a lista salta atrás dela.
+ */
+@Composable
+fun KeepScroll(state: LazyListState, keys: List<Any>) {
+    val last = remember { arrayOf(keys) }
+    SideEffect {
+        if (last[0] != keys) {
+            last[0] = keys
+            state.requestScrollToItem(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+        }
+    }
+}
+
+/** Uma linha que sai desvanece e as outras deslizam para o lugar dela. */
+fun Modifier.listItem(scope: LazyItemScope): Modifier = with(scope) {
+    animateItem(fadeInSpec = tween(200, easing = EaseOut), placementSpec = tween(220, easing = EaseOut), fadeOutSpec = tween(180, easing = EaseOut))
+}
+
+/** Chaves únicas e estáveis: a segunda vez que aparece o mesmo nome leva “#1”, a terceira “#2”... */
+fun uniqueKeys(names: List<String>): List<String> {
+    val seen = mutableMapOf<String, Int>()
+    return names.map { n -> val i = seen.getOrDefault(n, 0); seen[n] = i + 1; "$n#$i" }
+}
 
 @Composable
 fun Divider() = HorizontalDivider(color = Nd.Box)
@@ -463,7 +496,7 @@ fun ThinBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     )
 }
 
-/** Linha «Proteína 92 / 110 g ............ Falta 18 g» com barra fina por baixo. */
+/** Linha “Proteína 92 / 110 g ............ Falta 18 g” com barra fina por baixo. */
 @Composable
 fun ProgressRow(label: String, value: Double, target: Double, unit: String, status: Status?, statusText: String? = null, barColor: Color? = null, statusColor: Color? = null) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {

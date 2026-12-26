@@ -58,7 +58,7 @@ object Similarity {
         return if (size <= 0.0) 0.0 else x.zip(y).sumOf { (p, q) -> p * q } / size
     }
 
-    /** O alimento genérico é o mesmo que está em falta? Ex.: «Brócolos» e «Brócolos, cozidos». */
+    /** O alimento genérico é o mesmo que está em falta? Ex.: “Brócolos” e “Brócolos, cozidos”. */
     fun sameFood(missing: String, generic: String): Boolean = words(generic).firstOrNull()?.let { it in words(missing) } ?: false
 
     private fun words(s: String): List<String> =

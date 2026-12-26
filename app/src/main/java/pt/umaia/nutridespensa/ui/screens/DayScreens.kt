@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.uniqueKeys
+import pt.umaia.nutridespensa.ui.listItem
+import pt.umaia.nutridespensa.ui.KeepScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -93,13 +97,13 @@ import pt.umaia.nutridespensa.ui.fmt
 import pt.umaia.nutridespensa.ui.fmtInput
 import pt.umaia.nutridespensa.ui.parseNum
 
-/** «Dieta N» com o próximo número que ainda não está em uso. */
+/** “Dieta N” com o próximo número que ainda não está em uso. */
 fun nextDietName(diets: List<Diet>): String {
     val used = diets.map { it.name.trim().lowercase() }.toSet()
     return generateSequence(diets.size + 1) { it + 1 }.map { "Dieta $it" }.first { it.lowercase() !in used }
 }
 
-/** Separador «Dieta»: lista simples das dietas guardadas. */
+/** Separador “Dieta”: lista simples das dietas guardadas. */
 @Composable
 fun DaysScreen(
     diets: List<Diet>,
@@ -124,31 +128,33 @@ fun DaysScreen(
                 items(diets, key = { it.id }) { d ->
                     val kcal = catalog.totals(d)[Nutrient.KCAL]
                     val active = d.id == activeId
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpen(d) }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(d.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
-                                if (active) SoftTag("ativa")
+                    Column(Modifier.listItem(this)) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onOpen(d) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(d.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                                    if (active) SoftTag("ativa")
+                                }
+                                Text(
+                                    "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal" + (if (d.pendingSync) " · por sincronizar" else ""),
+                                    style = MaterialTheme.typography.bodySmall, color = if (d.pendingSync) Nd.Orange else Nd.Muted,
+                                )
                             }
-                            Text(
-                                "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal" + (if (d.pendingSync) " · por sincronizar" else ""),
-                                style = MaterialTheme.typography.bodySmall, color = if (d.pendingSync) Nd.Orange else Nd.Muted,
-                            )
+                            // Só este botão muda a dieta de hoje. Abrir uma dieta não a ativa.
+                            IconButton(onClick = { onActivate(d) }, enabled = !active) {
+                                Icon(
+                                    painterResource(if (active) R.drawable.ic_event_available else R.drawable.ic_calendar),
+                                    contentDescription = if (active) "${d.name} é a dieta de hoje" else "Usar ${d.name} hoje",
+                                    tint = if (active) Nd.Green else Nd.Muted,
+                                )
+                            }
+                            IconButton(onClick = { toDelete = d }) { Icon(Icons.Filled.Delete, contentDescription = "Apagar ${d.name}", tint = Nd.Muted) }
                         }
-                        // Só este botão muda a dieta de hoje. Abrir uma dieta não a ativa.
-                        IconButton(onClick = { onActivate(d) }, enabled = !active) {
-                            Icon(
-                                painterResource(R.drawable.ic_event_available),
-                                contentDescription = if (active) "${d.name} é a dieta de hoje" else "Usar ${d.name} hoje",
-                                tint = if (active) Nd.Green else Nd.Muted,
-                            )
-                        }
-                        IconButton(onClick = { toDelete = d }) { Icon(Icons.Filled.Delete, contentDescription = "Apagar ${d.name}", tint = Nd.Muted) }
+                        Divider()
                     }
-                    Divider()
                 }
             }
         }
@@ -164,7 +170,7 @@ fun DaysScreen(
     toDelete?.let { d ->
         AlertDialog(
             onDismissRequest = { toDelete = null },
-            title = { Text("Apagar «${d.name}»?") },
+            title = { Text("Apagar “${d.name}”?") },
             text = { Text("A dieta é apagada. Os produtos da despensa ficam como estão.") },
             confirmButton = { TextButton(onClick = { toDelete = null; onDelete(d) }) { Text("Apagar") } },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } },
@@ -217,7 +223,7 @@ fun DayEditorScreen(
     // Ao largar, mostra logo a ordem nova, sem esperar que a gravação volte da cache.
     var reordered by remember(diet) { mutableStateOf<Diet?>(null) }
     val shown = reordered ?: diet
-    // Tem de ser uma lambda: uma referência «::» conta como igual entre desenhos e a pega ficava com a dieta antiga.
+    // Tem de ser uma lambda: uma referência “::” conta como igual entre desenhos e a pega ficava com a dieta antiga.
     val moveMeal = { from: Int, to: Int -> shown.moveMeal(from, to).let { reordered = it; onSave(it) } }
 
     fun updateItem(mi: Int, ii: Int, item: DietItem) = onSave(
@@ -229,7 +235,11 @@ fun DayEditorScreen(
     Column(Modifier.fillMaxSize()) {
         AppTopBar(diet.name, onBack = onBack) { TopAction("Editar nome") { renaming = true } }
         Box(Modifier.weight(1f).onGloballyPositioned { drag.area = it }) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            val listState = rememberLazyListState()
+            val mealKeys = uniqueKeys(shown.meals.map { it.name })
+            val foodKeys = shown.meals.map { m -> uniqueKeys(m.items.map { "${it.origin}-${it.refId}" }) }
+            KeepScroll(listState, mealKeys.zip(foodKeys))
+            LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 if (diet.isEmpty) item {
                     Text("Adiciona o primeiro alimento.", modifier = Modifier.padding(vertical = 8.dp), color = Nd.Muted,
                         style = MaterialTheme.typography.bodySmall)
@@ -237,9 +247,9 @@ fun DayEditorScreen(
                 val missing = catalog.missingNames(diet)
                 if (missing.isNotEmpty()) item(key = "missing") { MissingBox(missing, Modifier.padding(top = 4.dp), onSubstitutes) }
                 shown.meals.forEachIndexed { mi, meal ->
-                    item(key = "meal$mi") {
-                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SectionLabel(meal.name, Modifier.weight(1f))
+                    item(key = "meal-${mealKeys[mi]}") {
+                        Row(Modifier.listItem(this).fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(meal.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
                             if (shown.meals.size > 1) {
                                 MealDragHandle(drag, mi, shown.meals.size, meal.name, moveMeal)
                                 // X para a refeição e lixo para o alimento, para não se confundirem.
@@ -250,10 +260,10 @@ fun DayEditorScreen(
                         }
                     }
                     meal.items.forEachIndexed { ii, item ->
-                        item(key = "item$mi-$ii-${item.refId}-${item.grams}") {
+                        item(key = "item-${mealKeys[mi]}-${foodKeys[mi][ii]}") {
                             val exists = catalog.exists(item)
                             val kcal = catalog.totals(item)[Nutrient.KCAL]
-                            Column {
+                            Column(Modifier.listItem(this)) {
                                 Row(
                                     Modifier.fillMaxWidth().clickable { editing = mi to ii }.padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -276,8 +286,8 @@ fun DayEditorScreen(
                             }
                         }
                     }
-                    item(key = "add$mi") {
-                        LinkButton("+ Adicionar alimento", { addingTo = mi })
+                    item(key = "add-${mealKeys[mi]}") {
+                        LinkButton("+ Adicionar alimento", { addingTo = mi }, Modifier.listItem(this))
                     }
                 }
                 item(key = "addMeal") {
@@ -290,26 +300,27 @@ fun DayEditorScreen(
             MealReorderOverlay(drag, shown.meals.map { it.name })
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Row(
+            Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Nd.Box)
                     .clickable(enabled = !diet.isEmpty, onClick = onAnalyze)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         buildAnnotatedString {
                             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(fmt(totals[Nutrient.KCAL], 0)) }
                             append(" / ${fmt(targets.kcal, 0)} kcal")
                         },
-                        style = MaterialTheme.typography.bodyMedium, color = Nd.Ink,
+                        style = MaterialTheme.typography.bodyMedium, color = Nd.Ink, modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)} g · Carboidratos ${fmt(totals[Nutrient.CARBS], 0)} g · Gordura ${fmt(totals[Nutrient.FAT], 0)} g",
-                        style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
-                    )
+                    Text("Analisar ›", style = MaterialTheme.typography.labelLarge, color = if (diet.isEmpty) Nd.Muted else Nd.GreenDark)
                 }
-                Text("Analisar ›", style = MaterialTheme.typography.labelLarge, color = if (diet.isEmpty) Nd.Muted else Nd.GreenDark)
+                // Numa linha só deles, para números maiores não empurrarem o “Analisar”.
+                Text(
+                    "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)} g · Carboidratos ${fmt(totals[Nutrient.CARBS], 0)} g · Gordura ${fmt(totals[Nutrient.FAT], 0)} g",
+                    style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
+                )
             }
         }
     }
@@ -325,7 +336,7 @@ fun DayEditorScreen(
         if (meal == null) removingMeal = null
         else AlertDialog(
             onDismissRequest = { removingMeal = null },
-            title = { Text("Remover «${meal.name}»?") },
+            title = { Text("Remover “${meal.name}”?") },
             text = {
                 Text(when (meal.items.size) {
                     0 -> "A refeição está vazia."
@@ -372,7 +383,7 @@ fun DayEditorScreen(
         if (item == null) removing = null
         else AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Remover «${item.name}»?") },
+            title = { Text("Remover “${item.name}”?") },
             text = { Text("Sai desta refeição. O produto continua na despensa.".takeIf { item.origin == ItemOrigin.PANTRY } ?: "Sai desta refeição.") },
             confirmButton = { TextButton(onClick = { removing = null; onRemoveItem(mi, ii) }) { Text("Remover", color = Nd.Orange) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
@@ -445,8 +456,8 @@ private fun AddFoodSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color.White) {
         Column(Modifier.padding(horizontal = 16.dp).heightIn(min = 400.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // «ao» só serve para as refeições de origem; as criadas pela pessoa podem ser «Ceia».
-            Text(if (mealName in Diet.DEFAULT_MEALS) "Adicionar ao ${mealName.lowercase()}" else "Adicionar a «$mealName»", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+            // “ao” só serve para as refeições de origem; as criadas pela pessoa podem ser “Ceia”.
+            Text(if (mealName in Diet.DEFAULT_MEALS) "Adicionar ao ${mealName.lowercase()}" else "Adicionar a “$mealName”", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
             PrimaryTabRow(
                 selectedTabIndex = tab, containerColor = Color.White, contentColor = Nd.GreenDark,
                 indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = Nd.Green, width = 64.dp) },
@@ -521,7 +532,7 @@ private fun AddFoodSheet(
 
 private data class ReplaceOption(val item: DietItem, val origin: String, val difference: String)
 
-/** Substitutos para um alimento de uma refeição. Escolhe-se um e só o botão «Substituir» faz a troca. */
+/** Substitutos para um alimento de uma refeição. Escolhe-se um e só o botão “Substituir” faz a troca. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReplaceSheet(

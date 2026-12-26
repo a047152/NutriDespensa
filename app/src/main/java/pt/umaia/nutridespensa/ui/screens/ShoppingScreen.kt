@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.listItem
+import pt.umaia.nutridespensa.ui.KeepScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,11 +56,11 @@ import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.ui.AppTopBar
 import pt.umaia.nutridespensa.ui.fmt
 
-/** Uma linha da lista: produto «Por comprar», com as gramas que as dietas pedem (0 se nenhuma o usar). */
+/** Uma linha da lista: produto “Por comprar”, com as gramas que as dietas pedem (0 se nenhuma o usar). */
 data class ShoppingLine(val product: Product, val grams: Double, val diets: Int)
 
 /**
- * Todos os produtos «Por comprar», incluindo os que já há em casa mas se quer comprar mais.
+ * Todos os produtos “Por comprar”, incluindo os que já há em casa mas se quer comprar mais.
  * Para os que não há em casa, soma também as gramas usadas em todas as dietas guardadas.
  */
 fun shoppingLines(diets: List<Diet>, products: Map<String, Product>): List<ShoppingLine> {
@@ -79,7 +82,7 @@ fun shoppingLines(diets: List<Diet>, products: Map<String, Product>): List<Shopp
         .sortedBy { it.product.name.lowercase() }
 }
 
-/** 13 Lista de compras — produtos «Por comprar» das dietas + itens à mão. */
+/** 13 Lista de compras — produtos “Por comprar” das dietas + itens à mão. */
 @Composable
 fun ShoppingScreen(
     diets: List<Diet>,
@@ -103,8 +106,8 @@ fun ShoppingScreen(
     val checkedCount = lines.count { it.product.inCart } + manual.count { it.checked }
 
     @Composable
-    fun Line(checked: Boolean, onCheck: ((Boolean) -> Unit)?, title: String, subtitle: String, trailing: @Composable () -> Unit = {}) {
-        Column {
+    fun Line(modifier: Modifier, checked: Boolean, onCheck: ((Boolean) -> Unit)?, title: String, subtitle: String, trailing: @Composable () -> Unit = {}) {
+        Column(modifier) {
             Row(
                 Modifier.fillMaxWidth().then(if (onCheck != null) Modifier.clickable { onCheck(!checked) } else Modifier)
                     .padding(vertical = 4.dp),
@@ -141,7 +144,12 @@ fun ShoppingScreen(
                 context.startActivity(Intent.createChooser(send, "Partilhar lista"))
             })
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+        // Os marcados passam para o fim: o que falta comprar fica sempre em cima.
+        val rows: List<Any> = (lines + manual).sortedBy { if (it is ShoppingLine) it.product.inCart else (it as ManualShoppingItem).checked }
+        fun key(row: Any) = if (row is ShoppingLine) "p" + row.product.id else "m" + (row as ManualShoppingItem).id
+        val listState = rememberLazyListState()
+        KeepScroll(listState, rows.map(::key))
+        LazyColumn(Modifier.weight(1f), listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
             item {
                 Text(
                     "$total ${if (total == 1) "item" else "itens"}" + if (checkedCount > 0) " · $checkedCount ${if (checkedCount == 1) "marcado" else "marcados"}" else "",
@@ -152,24 +160,27 @@ fun ShoppingScreen(
                 Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Não falta nada. A lista está vazia.", color = Nd.Text)
                     InfoBox {
-                        Text("Quando houver produtos aqui, marca o que já compraste. Com «Compras feitas», os marcados passam para a despensa.",
+                        Text("Quando houver produtos aqui, marca o que já compraste. Com “Compras feitas”, os marcados passam para a despensa.",
                             style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     }
                 }
             }
-            items(lines, key = { "p" + it.product.id }) { l ->
+            items(rows, key = ::key) { row ->
+                val m = row as? ManualShoppingItem
+                if (m != null) {
+                    Line(Modifier.listItem(this), m.checked, { onCheckManual(m, it) }, m.name, "Item à mão") {
+                        IconButton(onClick = { deletingManual = m }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}", tint = Nd.Muted) }
+                    }
+                    return@items
+                }
+                val l = row as ShoppingLine
                 val p = l.product
-                Line(p.inCart, { onCheck(p, it) }, p.name,
+                Line(Modifier.listItem(this), p.inCart, { onCheck(p, it) }, p.name,
                     toBuyText(p) +
                         (if (l.grams > 0) " · as dietas pedem ${fmt(l.grams, 0)} g" + (if (l.diets > 1) " (${l.diets} dietas)" else "") else "") +
                         (if (p.stock == Stock.HAVE) " · já tens ${p.quantity} em casa" else "")) {
                     IconButton(onClick = { onEdit(p) }) { Icon(Icons.Filled.Edit, "Editar ${p.name}", tint = Nd.Muted) }
                     IconButton(onClick = { removing = p }) { Icon(Icons.Filled.Delete, "Tirar ${p.name} da lista", tint = Nd.Muted) }
-                }
-            }
-            items(manual, key = { "m" + it.id }) { m ->
-                Line(m.checked, { onCheckManual(m, it) }, m.name, "Item à mão") {
-                    IconButton(onClick = { deletingManual = m }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}", tint = Nd.Muted) }
                 }
             }
             item {
@@ -187,7 +198,7 @@ fun ShoppingScreen(
     removing?.let { p ->
         AlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Tirar «${p.name}» da lista?") },
+            title = { Text("Tirar “${p.name}” da lista?") },
             text = {
                 Text(if (p.stock == Stock.HAVE) "O produto continua na despensa."
                 else "Como não o tens em casa, o produto é apagado, incluindo os valores nutricionais.")
@@ -199,7 +210,7 @@ fun ShoppingScreen(
     deletingManual?.let { m ->
         AlertDialog(
             onDismissRequest = { deletingManual = null },
-            title = { Text("Apagar «${m.name}»?") },
+            title = { Text("Apagar “${m.name}”?") },
             text = { Text("Sai da lista de compras.") },
             confirmButton = { TextButton(onClick = { deletingManual = null; onDeleteManual(m) }) { Text("Apagar", color = Nd.Orange) } },
             dismissButton = { TextButton(onClick = { deletingManual = null }) { Text("Cancelar") } },

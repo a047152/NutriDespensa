@@ -104,7 +104,7 @@ object OpenFoodFacts {
     }
 }
 
-/** Observa a ligação à internet (ConnectivityManager) para a faixa «Sem rede». */
+/** Observa a ligação à internet (ConnectivityManager) para a faixa “Sem rede”. */
 object Connectivity {
     fun isOnline(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)

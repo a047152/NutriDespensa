@@ -1,5 +1,10 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
+import androidx.activity.compose.BackHandler
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,7 +40,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.launch
 import pt.umaia.nutridespensa.R
@@ -48,12 +52,29 @@ import pt.umaia.nutridespensa.ui.SuccessBox
 import pt.umaia.nutridespensa.ui.WarnBox
 import pt.umaia.nutridespensa.ui.theme.Nd
 
+/** Entrada na app sem sessão iniciada: login (01) e criar conta (01b). Depois do registo volta ao login. */
+@Composable
+fun SignedOutScreens(online: Boolean) {
+    val context = LocalContext.current
+    var registering by rememberSaveable { mutableStateOf(false) }
+    var email by rememberSaveable { mutableStateOf("") }
+    var created by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = registering) { registering = false }
+    if (registering) RegisterScreen(
+        online = online, initialEmail = email,
+        onBack = { registering = false },
+        onCreate = { e, p, onResult -> createAccount(context, e, p, onResult) },
+        onCreated = { email = it; created = true; registering = false },
+    )
+    else LoginScreen(online, initialEmail = email, accountCreated = created) { email = it; created = false; registering = true }
+}
+
 /**
- * 01 Entrar / Registar — Firebase Authentication com e-mail/palavra-passe ou conta Google
+ * 01 Entrar — Firebase Authentication com e-mail/palavra-passe ou conta Google
  * (Credential Manager). A sessão fica guardada; nas aberturas seguintes a app vai direto ao Início.
  */
 @Composable
-fun LoginScreen(online: Boolean) {
+fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Boolean = false, onRegister: (email: String) -> Unit) {
     val auth = remember { FirebaseAuth.getInstance() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -61,7 +82,7 @@ fun LoginScreen(online: Boolean) {
     // default_web_client_id é gerado pelo plugin google-services a partir do google-services.json
     val webClientId = stringResource(R.string.default_web_client_id)
 
-    var email by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
     var emailError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
@@ -69,29 +90,25 @@ fun LoginScreen(online: Boolean) {
     var emailSent by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
 
-    fun showError(e: Exception?, creating: Boolean) {
+    fun showError(e: Exception?) {
         loading = false
         Log.w("NutriAuth", "auth error", e)
         when (e) {
-            is FirebaseNetworkException ->
-                message = if (creating) "É preciso rede para criar conta." else "Sem rede. Liga-te à internet para entrar."
-            is FirebaseAuthWeakPasswordException -> passwordError = "Palavra-passe fraca (mínimo 6 caracteres)."
-            is FirebaseAuthUserCollisionException -> emailError = "Já existe uma conta com este e-mail. Usa «Entrar»."
+            is FirebaseNetworkException -> message = "Sem rede. Liga-te à internet para entrar."
+            is FirebaseAuthUserCollisionException -> emailError = "Já existe uma conta com este e-mail. Entra com a palavra-passe."
             is FirebaseAuthInvalidUserException, is FirebaseAuthInvalidCredentialsException ->
                 passwordError = "E-mail ou palavra-passe errados."
             else -> message = "Erro: ${e?.localizedMessage ?: "desconhecido"}"
         }
     }
 
-    fun withEmail(create: Boolean) {
+    fun withEmail() {
         emailError = null; passwordError = null; message = null; emailSent = false
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) { emailError = "E-mail inválido."; return }
         if (password.length < 6) { passwordError = "Mínimo 6 caracteres."; return }
-        if (create && !online) { message = "É preciso rede para criar conta."; return }
         loading = true
-        val task = if (create) auth.createUserWithEmailAndPassword(email.trim(), password)
-        else auth.signInWithEmailAndPassword(email.trim(), password)
-        task.addOnCompleteListener { t -> if (t.isSuccessful) loading = false else showError(t.exception, create) }
+        auth.signInWithEmailAndPassword(email.trim(), password)
+            .addOnCompleteListener { t -> if (t.isSuccessful) loading = false else showError(t.exception) }
     }
 
     fun withGoogle() {
@@ -108,7 +125,7 @@ fun LoginScreen(online: Boolean) {
                     val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     // Na primeira vez cria a conta no Firebase; o perfil (02) é pedido a seguir.
                     auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null))
-                        .addOnCompleteListener { t -> if (t.isSuccessful) loading = false else showError(t.exception, true) }
+                        .addOnCompleteListener { t -> if (t.isSuccessful) loading = false else showError(t.exception) }
                 } else {
                     loading = false
                     message = "Credencial inesperada: ${credential.type}"
@@ -127,6 +144,8 @@ fun LoginScreen(online: Boolean) {
         if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
             emailError = "Escreve o teu e-mail para recuperar a palavra-passe."; return
         }
+        // O Firebase não diz se o e-mail tem conta; por isso a mensagem de sucesso também não o afirma.
+        auth.setLanguageCode("pt")
         auth.sendPasswordResetEmail(email.trim()).addOnCompleteListener { t ->
             if (t.isSuccessful) emailSent = true
             else message = "Não foi possível enviar o e-mail: ${t.exception?.localizedMessage}"
@@ -138,8 +157,12 @@ fun LoginScreen(online: Boolean) {
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(140.dp))
             Text("NutriDespensa", style = MaterialTheme.typography.headlineMedium)
             Text("A tua despensa, as tuas metas", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+        }
+        if (accountCreated && message == null && !emailSent) SuccessBox {
+            Text("Conta criada. Entra com o teu e-mail e palavra-passe.", color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall)
         }
         Field(
             label = "E-mail", value = email, onValueChange = { email = it; emailError = null },
@@ -149,15 +172,16 @@ fun LoginScreen(online: Boolean) {
             label = "Palavra-passe", value = password, onValueChange = { password = it; passwordError = null },
             password = true, error = passwordError,
         )
-        PrimaryButton("Entrar", onClick = { withEmail(false) }, enabled = !loading, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-        SecondaryButton("Criar conta", onClick = { withEmail(true) }, enabled = !loading, modifier = Modifier.fillMaxWidth())
+        PrimaryButton("Entrar", onClick = { withEmail() }, enabled = !loading, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        SecondaryButton("Criar conta", onClick = { onRegister(email.trim()) }, enabled = !loading, modifier = Modifier.fillMaxWidth())
         Text("ou", style = MaterialTheme.typography.bodySmall, color = Nd.Muted, modifier = Modifier.align(Alignment.CenterHorizontally))
-        NeutralButton("Continuar com Google", onClick = { withGoogle() }, enabled = !loading, modifier = Modifier.fillMaxWidth())
+        NeutralButton("Continuar com Google", onClick = { withGoogle() }, enabled = !loading, modifier = Modifier.fillMaxWidth(),
+            leading = { Image(painterResource(R.drawable.ic_google), contentDescription = null, modifier = Modifier.size(20.dp)) })
         LinkButton("Esqueci-me da palavra-passe", onClick = { resetPassword() }, enabled = !loading,
             modifier = Modifier.align(Alignment.CenterHorizontally))
         if (loading) CircularProgressIndicator(color = Nd.Green, modifier = Modifier.align(Alignment.CenterHorizontally))
         if (emailSent) SuccessBox {
-            Text("Enviámos um e-mail para recuperares a palavra-passe.", color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall)
+            Text("Se este e-mail tiver conta, vais receber um link para recuperares a palavra-passe. Vê também o spam.", color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall)
         }
         message?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }
     }

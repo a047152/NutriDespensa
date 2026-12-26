@@ -160,7 +160,7 @@ class FormsAndListTest {
     @Test fun productFormHasNoOriginTag() {
         var draft by mutableStateOf(ProductDraft(source = Source.MANUAL, stock = Stock.HAVE))
         rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, true, false, { draft = it(draft) }, {}, {}, {}) } }
-        // A etiqueta tinha «· por 100 g» em todas as origens; o título «Valores por 100 g» fica.
+        // A etiqueta tinha “· por 100 g” em todas as origens; o título “Valores por 100 g” fica.
         for (source in Source.entries) for (id in listOf(null, "x")) {
             draft = draft.copy(source = source, editingId = id)
             rule.waitForIdle()

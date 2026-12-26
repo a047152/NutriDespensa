@@ -68,7 +68,7 @@ class MealDragState {
     fun target(count: Int): Int? = from?.let { if (row <= 0f) it else floor((fingerY - top) / row).toInt().coerceIn(0, count - 1) }
 }
 
-/** Pega «=» de uma refeição. Também se move com ações do leitor de ecrã, sem arrastar. */
+/** Pega “=” de uma refeição. Também se move com ações do leitor de ecrã, sem arrastar. */
 @Composable
 fun MealDragHandle(state: MealDragState, index: Int, count: Int, name: String, onMove: (from: Int, to: Int) -> Unit) {
     var handle by remember { mutableStateOf<LayoutCoordinates?>(null) }
