@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -23,15 +25,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -39,6 +45,7 @@ import pt.umaia.nutridespensa.data.Diet
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Targets
 import pt.umaia.nutridespensa.domain.Analyzer
+import pt.umaia.nutridespensa.domain.alerts
 import pt.umaia.nutridespensa.domain.FoodCatalog
 import pt.umaia.nutridespensa.domain.Status
 import pt.umaia.nutridespensa.domain.Suggestion
@@ -94,11 +101,7 @@ fun AnalysisScreen(
                 val statusText = if (c.nutrient == Nutrient.KCAL) {
                     val d = c.value - c.target
                     (if (d < 0) "−" else "+") + fmt(kotlin.math.abs(d), 0)
-                } else when (c.status) {
-                    Status.MISSING -> "Falta ${fmtUnit(gapAbs, c.nutrient.unit)}"
-                    Status.EXCESS -> "Excede ${fmtUnit(gapAbs, c.nutrient.unit)}"
-                    Status.OK -> "OK"
-                }
+                } else if (c.status == Status.MISSING) "Falta ${fmtUnit(gapAbs, c.nutrient.unit)}" else c.label
                 Column(Modifier.clickable { expanded = if (expanded == c.nutrient) null else c.nutrient }) {
                     ProgressRow(
                         label = c.nutrient.label + when (c.nutrient) { Nutrient.FIBER -> " (mín.)"; Nutrient.SALT -> " (máx.)"; else -> "" },
@@ -153,13 +156,14 @@ fun SuggestionsScreen(
     onOpenDay: () -> Unit,
 ) {
     val checks = Analyzer.analyze(catalog.totals(session.working), targets)
+    var choosingMeal by remember { mutableStateOf<Suggestion?>(null) }
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Sugestões", onBack = onBack)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val alerts = checks.filter { it.status != Status.OK && it.nutrient != Nutrient.KCAL }
+            val alerts = checks.alerts()
             if (alerts.isNotEmpty()) Text(alerts.joinToString(" · ") { alertText(it) }, style = MaterialTheme.typography.bodySmall,
                 color = Nd.Muted)
             if (session.hasChanges) Text("${session.changes.size} ${if (session.changes.size == 1) "alteração aplicada" else "alterações aplicadas"} (ainda não guardadas).",
@@ -183,7 +187,10 @@ fun SuggestionsScreen(
                     Text(s.title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink, fontWeight = FontWeight.Bold)
                     Text("${s.originLabel} · ${s.effect}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        PrimaryButton("Aplicar", { onApply(s) }, Modifier.weight(1f))
+                        PrimaryButton("Aplicar", {
+                            // Só ao adicionar é que a refeição é uma escolha; numa troca é sempre a do alimento.
+                            if (s.mealIdx != null && s.result.meals.size > 1) choosingMeal = s else onApply(s)
+                        }, Modifier.weight(1f))
                         SecondaryButton("Ignorar", { onIgnore(s) }, Modifier.weight(1f).background(Color.White, RoundedCornerShape(50)))
                     }
                 }
@@ -197,6 +204,36 @@ fun SuggestionsScreen(
             Disclaimer()
         }
     }
+    choosingMeal?.let { s ->
+        MealDialog(s, onDismiss = { choosingMeal = null }) { choosingMeal = null; onApply(s.inMeal(it)) }
+    }
+}
+
+/** Pergunta em que refeição entra o alimento sugerido. Começa na que a app propõe. */
+@Composable
+private fun MealDialog(suggestion: Suggestion, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    var chosen by remember { mutableIntStateOf(suggestion.mealIdx ?: 0) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Em que refeição?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(suggestion.title, style = MaterialTheme.typography.bodyMedium, color = Nd.Text, modifier = Modifier.padding(bottom = 8.dp))
+                suggestion.result.meals.forEachIndexed { i, meal ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = i == chosen, role = Role.RadioButton) { chosen = i },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = i == chosen, onClick = null,
+                            colors = RadioButtonDefaults.colors(selectedColor = Nd.Green, unselectedColor = Nd.Label))
+                        Text(meal.name, style = MaterialTheme.typography.bodyLarge, color = Nd.Ink)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(chosen) }) { Text("Adicionar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 /** 12 Antes / depois — efeito das sugestões aplicadas; guardar ou desfazer. */

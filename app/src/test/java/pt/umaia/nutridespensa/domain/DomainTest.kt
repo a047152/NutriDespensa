@@ -194,10 +194,10 @@ class AnalyzerAndSuggestionTest {
     }
 
     @Test fun saltIsAMaximum() {
-        val t = pt.umaia.nutridespensa.data.Totals(mapOf(Nutrient.SALT to 6.2))
+        val t = pt.umaia.nutridespensa.data.Totals(mapOf(Nutrient.SALT to 7.0))
         val salt = Analyzer.analyze(t, targets).first { it.nutrient == Nutrient.SALT }
         assertEquals(Status.EXCESS, salt.status)
-        assertEquals(-1.2, salt.gap, 0.001)
+        assertEquals(-2.0, salt.gap, 0.001)
     }
 
     @Test fun suggestsPantryFoodForProteinDeficit() {
@@ -212,7 +212,7 @@ class AnalyzerAndSuggestionTest {
     }
 
     @Test fun suggestsSameCategorySubstituteForSaltExcess() {
-        val d = diet(DietItem(ItemOrigin.INSA, "fiambre", "Fiambre", 300.0)) // 6,6 g sal
+        val d = diet(DietItem(ItemOrigin.INSA, "fiambre", "Fiambre", 400.0)) // 8,8 g sal
         val s = SuggestionEngine(catalog, targets).suggest(d)
         val replace = s.firstOrNull { it.type == SuggestionType.REPLACE }
         assertNotNull(replace)
@@ -456,5 +456,144 @@ class SubstituteTest {
     @Test fun unknownNutrientsAreNotTreatedAsZero() {
         val unknown = tuna.copy(id = "u", name = "Sem dados", per100 = Nutrients(kcal = 110.0))
         assertTrue(engine(chicken, unknown).suggest(diet(chicken to 150.0)).swaps().isEmpty())
+    }
+
+    @Test fun anyItemCanBeReplacedEvenWhenItIsAtHome() {
+        val turkey = p("Peru", 105.0, 2.0, 0.0, 22.0)
+        val e = engine(tuna, turkey, chicken, rice)
+        val o = e.options(diet(tuna to 100.0, rice to 80.0), 0, 0, max = 6)
+        // «Frango» está por comprar e o arroz já está na refeição: só sobra o peru.
+        assertEquals(listOf("Peru"), o.map { it.foodId })
+        assertNull(o.single().reason)
+        assertEquals(listOf("Peru", "Arroz"), o.single().result.allItems.map { it.name })
+        // Continua a não haver sugestão automática para o que há em casa.
+        assertTrue(e.suggest(diet(tuna to 100.0, rice to 80.0)).swaps().isEmpty())
+    }
+
+    @Test fun quantityNeverGoesBelowOneUnit() {
+        assertEquals(1, StockRules.changeQuantity(tuna.copy(quantity = 2), -1).quantity)
+        assertEquals(1, StockRules.changeQuantity(tuna, -1).quantity)
+        assertEquals(StockRules.MAX, StockRules.changeQuantity(tuna.copy(quantity = StockRules.MAX), 1).quantity)
+        assertEquals(3, StockRules.changeQuantity(tuna.copy(quantity = 1, extraToBuy = 3), 1).extraToBuy)
+    }
+}
+
+class MealTest {
+    private val diet = Diet.empty("d", "Dieta")
+    private val item = DietItem(ItemOrigin.PANTRY, "a", "Atum", 80.0)
+
+    @Test fun mealsCanBeAddedWithAFreeName() {
+        assertEquals("Ceia", diet.addMeal(" Ceia ").meals.last().name)
+        assertEquals("Já tens esta refeição", diet.mealNameError("almoço"))
+        assertEquals(diet, diet.addMeal("almoço"))
+        assertEquals(diet, diet.addMeal("  "))
+    }
+
+    @Test fun aDietHasBetweenOneAndTenMeals() {
+        val full = (1..20).fold(diet) { d, i -> d.addMeal("Extra $i") }
+        assertEquals(Diet.MAX_MEALS, full.meals.size)
+        val one = (1..20).fold(full) { d, _ -> d.removeMeal(0) }
+        assertEquals(1, one.meals.size)
+    }
+
+    @Test fun removedMealComesBackToTheSamePlaceWithItsFood() {
+        val d = diet.copy(meals = diet.meals.map { if (it.name == "Almoço") it.copy(items = listOf(item)) else it })
+        val removed = d.removeMeal(1)
+        assertEquals(listOf("Pequeno-almoço", "Lanche", "Jantar"), removed.meals.map { it.name })
+        assertEquals(d, removed.restoreMeal(1, d.meals[1]))
+    }
+
+    @Test fun suggestedFoodGoesToTheChosenMeal() {
+        val tuna = Product("a", "Atum", per100 = Nutrients(110.0, 1.0, 0.3, 0.0, 0.0, 0.0, 25.0, 1.0), source = Source.MANUAL, stock = Stock.HAVE)
+        val engine = SuggestionEngine(FoodCatalog(mapOf("a" to tuna), emptyMap()), Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0))
+        val s = engine.suggest(diet).first { it.type == SuggestionType.ADD }
+        assertEquals("Lanche", s.result.meals[s.mealIdx!!].name)
+        val moved = s.inMeal(3)
+        assertEquals(listOf(0, 0, 0, 1), moved.result.meals.map { it.items.size })
+        assertTrue(moved.changeText.endsWith("· Jantar"))
+        // Escolher a proposta não duplica o alimento.
+        assertEquals(s.result.meals, s.inMeal(s.mealIdx!!).result.meals)
+    }
+
+    @Test fun mealsCanBeMovedUpAndDown() {
+        fun names(d: Diet) = d.meals.map { it.name }
+        assertEquals(listOf("Almoço", "Lanche", "Jantar", "Pequeno-almoço"), names(diet.moveMeal(0, 3)))
+        assertEquals(listOf("Pequeno-almoço", "Jantar", "Almoço", "Lanche"), names(diet.moveMeal(3, 1)))
+        assertEquals(diet, diet.moveMeal(2, 2))
+        assertEquals(diet, diet.moveMeal(0, 9))
+    }
+}
+
+class ExcessTest {
+    private val targets = Targets(kcal = 2100.0, protein = 87.0, carbs = 283.0, fat = 71.0, fiber = 25.0, salt = 5.0)
+
+    private fun label(n: Nutrient, v: Double) =
+        Analyzer.analyze(pt.umaia.nutridespensa.data.Totals(mapOf(n to v)), targets).first { it.nutrient == n }.label
+
+    @Test fun macrosExceedFrom10AndMuchAbove30Grams() {
+        assertEquals("OK", label(Nutrient.CARBS, 292.0))
+        assertEquals("Excede", label(Nutrient.CARBS, 293.0))
+        assertEquals("Excede", label(Nutrient.CARBS, 313.0))
+        assertEquals("Excede muito", label(Nutrient.CARBS, 314.0))
+        assertEquals("Excede", label(Nutrient.PROTEIN, 97.0))
+        assertEquals("Excede", label(Nutrient.FAT, 81.0))
+        // Conta o que se vê no ecrã: 96,6 aparece como 97.
+        assertEquals("Excede", label(Nutrient.PROTEIN, 96.6))
+    }
+
+    @Test fun saltExceedsAbove1AndMuchFrom5Grams() {
+        assertEquals("OK", label(Nutrient.SALT, 6.0))
+        assertEquals("Excede", label(Nutrient.SALT, 6.1))
+        assertEquals("Excede", label(Nutrient.SALT, 9.9))
+        assertEquals("Excede muito", label(Nutrient.SALT, 10.0))
+    }
+
+    @Test fun fiberNeverExceedsAndEnergyOnlyAbove100() {
+        assertEquals("OK", label(Nutrient.FIBER, 90.0))
+        assertEquals("OK", label(Nutrient.KCAL, 2200.0))
+        assertEquals("Excede", label(Nutrient.KCAL, 2201.0))
+        assertEquals("Excede", label(Nutrient.KCAL, 3000.0))
+    }
+
+    private val rice = Product("rice", "Arroz carolino", per100 = Nutrients(350.0, 0.6, 0.2, 78.0, 0.2, 1.0, 7.0, 0.0), source = Source.MANUAL, stock = Stock.HAVE)
+    private val milk = Product("milk", "Leite meio-gordo", per100 = Nutrients(47.0, 1.6, 1.0, 4.8, 4.8, 0.0, 3.3, 0.1), source = Source.MANUAL, stock = Stock.HAVE)
+    private val sweet = Product("sweet", "Batata-doce", per100 = Nutrients(86.0, 0.1, 0.0, 20.0, 4.2, 3.0, 1.6, 0.1), source = Source.MANUAL, stock = Stock.HAVE)
+    private val tuna = Product("tuna", "Atum", per100 = Nutrients(110.0, 1.0, 0.3, 0.0, 0.0, 0.0, 25.0, 1.0), source = Source.MANUAL, stock = Stock.HAVE)
+    /** O resto do dia, para a dieta ter um tamanho normal. */
+    private val rest = Product("rest", "Resto do dia", per100 = Nutrients(1600.0, 60.0, 0.0, 180.0, 0.0, 0.0, 80.0, 0.0), source = Source.MANUAL, stock = Stock.HAVE)
+    private val generic = listOf(
+        GenericFood("boiled", "Arroz branco, cozido", "Cereais", Nutrients(130.0, 0.3, 0.1, 28.6, 0.1, 0.4, 2.5, 0.0)),
+        GenericFood("lettuce", "Alface", "Legumes", Nutrients(15.0, 0.2, 0.0, 1.5, 1.2, 1.5, 1.3, 0.0)),
+        GenericFood("skimmed", "Leite magro", "Laticínios", Nutrients(34.0, 0.2, 0.1, 4.9, 4.9, 0.0, 3.4, 0.1)),
+    ).associateBy { it.id }
+    private val catalog = FoodCatalog(listOf(rice, milk, sweet, tuna, rest).associateBy { it.id }, generic)
+    private val diet = Diet("d", "D", listOf(
+        Meal("Almoço", listOf(DietItem(ItemOrigin.PANTRY, "rice", "Arroz carolino", 100.0))),
+        Meal("Lanche", listOf(DietItem(ItemOrigin.PANTRY, "milk", "Leite meio-gordo", 250.0))),
+        Meal("Jantar", listOf(DietItem(ItemOrigin.PANTRY, "rest", "Resto do dia", 100.0))),
+    ))
+    /** Metas iguais aos totais, menos na energia: assim o único problema é a energia. */
+    private fun engine(over: Double) = catalog.totals(diet).let { t ->
+        SuggestionEngine(catalog, Targets(t[Nutrient.KCAL] - over, t[Nutrient.PROTEIN], t[Nutrient.CARBS], t[Nutrient.FAT], 0.0, 5.0))
+    }
+
+    @Test fun energyExcessSuggestsLighterFoodsWithTheSameRole() {
+        val s = engine(150.0).suggest(diet).filter { it.type == SuggestionType.REPLACE }
+        // Nem atum (outro papel), nem alface (leve demais), nem o mesmo arroz cozido.
+        assertEquals("Arroz carolino 100 g → Batata-doce 100 g", s.first().title)
+        assertTrue(s.first().effect.startsWith("−264 kcal"))
+        assertTrue(s.any { it.foodId == "skimmed" })
+        assertTrue(s.all { catalog.totals(it.result)[Nutrient.KCAL] < catalog.totals(diet)[Nutrient.KCAL] })
+        assertEquals(s.map { it.replacedId }.distinct(), s.map { it.replacedId })
+    }
+
+    @Test fun upTo100KcalOverSuggestsNothing() {
+        assertTrue(engine(100.0).suggest(diet).isEmpty())
+    }
+
+    @Test fun ignoredLighterSwapIsNotRepeated() {
+        val e = engine(150.0)
+        val first = e.suggest(diet).first()
+        assertTrue(e.suggest(diet, ignored = setOf(first.key)).none { it.key == first.key })
     }
 }

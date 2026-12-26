@@ -59,7 +59,7 @@ enum class Nutrient(val key: String, val label: String, val unit: String) {
     KCAL("kcal", "Energia", "kcal"),
     FAT("fat", "Gordura", "g"),
     SATURATES("saturates", "Saturados", "g"),
-    CARBS("carbs", "Hidratos", "g"),
+    CARBS("carbs", "Carboidratos", "g"),
     SUGARS("sugars", "Açúcares", "g"),
     FIBER("fiber", "Fibra", "g"),
     PROTEIN("protein", "Proteína", "g"),
@@ -199,7 +199,31 @@ data class Diet(
     val isEmpty get() = meals.all { it.items.isEmpty() }
     val allItems get() = meals.flatMap { it.items }
 
+    /** Porque não dá para criar uma refeição com este nome (null = dá). */
+    fun mealNameError(name: String): String? = when {
+        name.isBlank() -> "Escreve um nome"
+        name.trim().length > 30 -> "Usa até 30 letras"
+        meals.any { it.name.equals(name.trim(), ignoreCase = true) } -> "Já tens esta refeição"
+        else -> null
+    }
+
+    fun addMeal(name: String): Diet =
+        if (meals.size >= MAX_MEALS || mealNameError(name) != null) this else copy(meals = meals + Meal(name.trim()))
+
+    /** Tira a refeição e os alimentos dela. Uma dieta fica sempre com pelo menos uma refeição. */
+    fun removeMeal(index: Int): Diet =
+        if (meals.size <= 1 || index !in meals.indices) this else copy(meals = meals.filterIndexed { i, _ -> i != index })
+
+    /** Leva a refeição de [from] para o lugar [to]; as outras chegam-se para lhe dar espaço. */
+    fun moveMeal(from: Int, to: Int): Diet =
+        if (from == to || from !in meals.indices || to !in meals.indices) this
+        else copy(meals = meals.toMutableList().apply { add(to, removeAt(from)) })
+
+    fun restoreMeal(index: Int, meal: Meal): Diet = copy(meals = meals.toMutableList().apply { add(index.coerceIn(0, size), meal) })
+
     companion object {
+        /** Limite também nas regras do Firestore. */
+        const val MAX_MEALS = 10
         val DEFAULT_MEALS = listOf("Pequeno-almoço", "Almoço", "Lanche", "Jantar")
         fun empty(id: String, name: String) = Diet(id, name, DEFAULT_MEALS.map { Meal(it) })
     }

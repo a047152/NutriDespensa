@@ -248,6 +248,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     products = products.filter { it.stock == Stock.HAVE },
                     onAdd = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
+                    onQuantity = { p, delta -> vm.changeQuantity(p.id, delta) },
                     onRanOut = { p -> vm.markRanOut(p); messages.show(MessageText.ranOut(p.name)) },
                     onDelete = { p -> vm.deleteProduct(p.id); messages.showDeleted(p) { vm.restoreProduct(it) } },
                 )
@@ -276,6 +277,16 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         messages.showRemoved(item.name) { vm.restoreItem(diet.id, mi, ii, item) }
                     },
                     onAnalyze = { nav.navigate(Routes.analysis(diet.id)) },
+                    onRemoveMeal = { mi ->
+                        val meal = diet.meals[mi]
+                        vm.saveDiet(diet.removeMeal(mi))
+                        messages.showRemoved(meal.name) { vm.restoreMeal(diet.id, mi, meal) }
+                    },
+                    onReplaceItem = { mi, ii, new ->
+                        val old = diet.meals[mi].items[ii]
+                        vm.updateItem(diet, mi, ii, new)
+                        messages.showWithUndo(MessageText.replaced(old.name, new.name)) { vm.undoReplace(diet.id, mi, ii, old, new) }
+                    },
                     onSubstitutes = { vm.openSuggestions(diet); nav.navigate(Routes.SUGGESTIONS) },
                     onNewProductToBuy = { barcode ->
                         if (barcode) nav.navigate(Routes.capture(CaptureMode.BARCODE, Stock.TO_BUY))

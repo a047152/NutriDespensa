@@ -3,18 +3,22 @@ package pt.umaia.nutridespensa
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -33,7 +37,11 @@ import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.data.Targets
 import pt.umaia.nutridespensa.domain.FoodCatalog
+import pt.umaia.nutridespensa.domain.Suggestion
+import pt.umaia.nutridespensa.domain.SuggestionEngine
 import pt.umaia.nutridespensa.ui.ProductDraft
+import pt.umaia.nutridespensa.ui.SuggestionSession
+import pt.umaia.nutridespensa.ui.screens.AnalysisScreen
 import pt.umaia.nutridespensa.ui.screens.ConfirmScreen
 import pt.umaia.nutridespensa.ui.screens.DayEditorScreen
 import pt.umaia.nutridespensa.ui.screens.DaysScreen
@@ -41,6 +49,7 @@ import pt.umaia.nutridespensa.ui.screens.GoalsScreen
 import pt.umaia.nutridespensa.ui.screens.PantryScreen
 import pt.umaia.nutridespensa.ui.screens.ProfileScreen
 import pt.umaia.nutridespensa.ui.screens.ShoppingScreen
+import pt.umaia.nutridespensa.ui.screens.SuggestionsScreen
 import pt.umaia.nutridespensa.ui.theme.NutriDespensaTheme
 
 /** Formulários, lista de compras e nomes dos botões, com dados de teste em memória (não usa a conta). */
@@ -177,5 +186,170 @@ class FormsAndListTest {
         rule.onNodeWithText("Não tens em casa", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Ver substitutos").performClick()
         assertEquals(1, opened)
+    }
+
+    @Test fun pantryQuantityButtonsStopAtOneUnit() {
+        var product by mutableStateOf(nutella.copy(quantity = 1))
+        var edited = 0
+        rule.setContent {
+            NutriDespensaTheme {
+                PantryScreen(listOf(product), {}, { edited++ }, {}, {}, onQuantity = { p, d -> product = p.copy(quantity = p.quantity + d) })
+            }
+        }
+        rule.onNodeWithContentDescription("Menos uma unidade de Nutella").assertIsNotEnabled().performClick()
+        assertEquals(1, product.quantity)
+        assertEquals(0, edited)
+        rule.onNodeWithContentDescription("Mais uma unidade de Nutella").performClick()
+        assertEquals(2, product.quantity)
+        rule.onNodeWithContentDescription("Menos uma unidade de Nutella").assertIsEnabled().performClick()
+        assertEquals(1, product.quantity)
+        rule.onNodeWithContentDescription("Menos uma unidade de Nutella").assertIsNotEnabled()
+    }
+
+    @Test fun dietItemIsReplacedOnlyAfterConfirming() {
+        val butter = nutella.copy(id = "m", name = "Creme de avelã")
+        val toBuy = nutella.copy(id = "c", name = "Compota", stock = Stock.TO_BUY)
+        val diet = Diet("d", "Dieta 1", listOf(
+            Meal("Lanche", listOf(DietItem(ItemOrigin.PANTRY, "n", "Nutella", 30.0))),
+            Meal("Jantar", listOf(DietItem(ItemOrigin.PANTRY, "c", "Compota", 30.0)))))
+        val replaced = mutableListOf<String>()
+        rule.setContent {
+            NutriDespensaTheme {
+                DayEditorScreen(diet, Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0),
+                    FoodCatalog(listOf(nutella, butter, toBuy).associateBy { it.id }, emptyMap()), emptyList(), true,
+                    onBack = {}, onSave = {}, onRemoveItem = { _, _ -> }, onAnalyze = {}, onNewProductToBuy = {},
+                    onReplaceItem = { mi, ii, new -> replaced += "$mi-$ii-${new.name}" })
+            }
+        }
+        // Só as exceções têm etiqueta.
+        rule.onNodeWithText("Despensa").assertDoesNotExist()
+        rule.onNodeWithText("Por comprar").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Substituir Nutella").performClick()
+        rule.onNodeWithText("Substituir").assertIsNotEnabled()
+        rule.onNodeWithText("Creme de avelã", substring = true).performClick()
+        assertEquals(emptyList<String>(), replaced)
+        rule.onNodeWithText("Substituir").performClick()
+        assertEquals(listOf("0-0-Creme de avelã"), replaced)
+    }
+
+    @Test fun pantryLineDoesNotChangeWhileSyncing() {
+        rule.setContent { NutriDespensaTheme { PantryScreen(listOf(nutella.copy(pendingSync = true)), {}, {}, {}, {}) } }
+        rule.onNodeWithText("Nutella").assertIsDisplayed()
+        rule.onNodeWithText("por sincronizar", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun mealsAreAddedAndRemovedWithConfirmation() {
+        var diet by mutableStateOf(Diet("d", "Dieta 1", listOf(Meal("Almoço"))))
+        rule.setContent {
+            NutriDespensaTheme {
+                DayEditorScreen(diet, Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0), FoodCatalog(emptyMap(), emptyMap()), emptyList(), true,
+                    onBack = {}, onSave = { diet = it }, onRemoveItem = { _, _ -> }, onAnalyze = {}, onNewProductToBuy = {},
+                    onRemoveMeal = { diet = diet.removeMeal(it) })
+            }
+        }
+        // A única refeição não se pode remover.
+        rule.onNodeWithContentDescription("Remover refeição Almoço").assertDoesNotExist()
+        rule.onNodeWithText("+ Adicionar refeição").performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("almoço")
+        rule.onNodeWithText("Já tens esta refeição").assertIsDisplayed()
+        rule.onNodeWithText("Guardar").assertIsNotEnabled()
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNode(hasSetTextAction()).performTextInput("Ceia")
+        rule.onNodeWithText("Guardar").performClick()
+        assertEquals(listOf("Almoço", "Ceia"), diet.meals.map { it.name })
+        rule.onNodeWithContentDescription("Remover refeição Ceia").performClick()
+        assertEquals(2, diet.meals.size)
+        rule.onNodeWithText("Remover").performClick()
+        assertEquals(listOf("Almoço"), diet.meals.map { it.name })
+    }
+
+    @Test fun applyingASuggestionAsksForTheMeal() {
+        val targets = Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0)
+        val catalog = FoodCatalog(mapOf("n" to nutella), emptyMap())
+        val diet = Diet.empty("d", "Dieta 1")
+        val suggestion = SuggestionEngine(catalog, targets).suggest(diet).first()
+        val applied = mutableListOf<Suggestion>()
+        rule.setContent {
+            NutriDespensaTheme {
+                SuggestionsScreen(SuggestionSession(diet, diet), listOf(suggestion), targets, catalog,
+                    onBack = {}, onApply = { applied += it }, onIgnore = {}, onCompare = {}, onOpenDay = {})
+            }
+        }
+        rule.onNodeWithText("Aplicar").performClick()
+        assertEquals(0, applied.size)
+        rule.onNodeWithText("Jantar").performClick()
+        rule.onAllNodesWithText("Adicionar").onLast().performClick()
+        assertEquals("Nutella", applied.single().result.meals[3].items.single().name)
+        assertEquals(1, applied.single().result.allItems.size)
+    }
+
+    @Test fun draggingTheHandleChangesTheMealOrder() {
+        val food = List(5) { DietItem(ItemOrigin.PANTRY, "n", "Nutella", 10.0 + it) }
+        var diet by mutableStateOf(Diet("d", "Dieta 1", listOf(Meal("Almoço", food), Meal("Jantar"), Meal("Ceia"))))
+        var saves = 0
+        rule.setContent {
+            NutriDespensaTheme {
+                DayEditorScreen(diet, Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0), FoodCatalog(mapOf("n" to nutella), emptyMap()),
+                    emptyList(), true, onBack = {}, onSave = { diet = it; saves++ }, onRemoveItem = { _, _ -> }, onAnalyze = {}, onNewProductToBuy = {})
+            }
+        }
+        fun names() = diet.meals.map { it.name }
+        // Uma linha tem 56 dp: descer 2 linhas leva o almoço, com os alimentos, para o fim.
+        rule.onNodeWithContentDescription("Mudar a ordem de Almoço").performTouchInput {
+            down(center); repeat(14) { moveBy(Offset(0f, 8.dp.toPx() + 1f)) }
+        }
+        assertEquals(0, saves)
+        rule.onNodeWithContentDescription("Mudar a ordem de Almoço").performTouchInput { up() }
+        rule.waitForIdle()
+        assertEquals(listOf("Jantar", "Ceia", "Almoço"), names())
+        assertEquals(5, diet.meals.last().items.size)
+        assertEquals(1, saves)
+        // Largar no mesmo sítio não grava nada.
+        rule.onNodeWithContentDescription("Mudar a ordem de Jantar").performTouchInput {
+            down(center); repeat(4) { moveBy(Offset(0f, 8.dp.toPx())) }; repeat(4) { moveBy(Offset(0f, -8.dp.toPx())) }; up()
+        }
+        rule.waitForIdle()
+        assertEquals(1, saves)
+    }
+
+    @Test fun secondDragStartsFromTheCurrentDiet() {
+        var diet by mutableStateOf(Diet("d", "Dieta 1", listOf(Meal("Almoço"), Meal("Jantar"), Meal("Ceia"))))
+        rule.setContent {
+            NutriDespensaTheme {
+                DayEditorScreen(diet, Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0), FoodCatalog(mapOf("n" to nutella), emptyMap()),
+                    emptyList(), true, onBack = {}, onSave = { diet = it }, onRemoveItem = { _, _ -> }, onAnalyze = {}, onNewProductToBuy = {})
+            }
+        }
+        fun drag(name: String, rows: Int) {
+            val handle = rule.onNodeWithContentDescription("Mudar a ordem de $name")
+            handle.performTouchInput { down(center); repeat(7) { moveBy(Offset(0f, rows * 9.dp.toPx())) } }
+            rule.waitForIdle()
+            handle.performTouchInput { up() }
+            rule.waitForIdle()
+        }
+        drag("Almoço", 1)
+        assertEquals(listOf("Jantar", "Almoço", "Ceia"), diet.meals.map { it.name })
+        // Um alimento posto entre as duas trocas não se pode perder.
+        rule.runOnIdle {
+            diet = diet.copy(meals = diet.meals.map { if (it.name == "Ceia") it.copy(items = listOf(DietItem(ItemOrigin.PANTRY, "n", "Nutella", 10.0))) else it })
+        }
+        drag("Almoço", -1)
+        assertEquals(listOf("Almoço", "Jantar", "Ceia"), diet.meals.map { it.name })
+        assertEquals(1, diet.meals.last().items.size)
+    }
+
+    @Test fun analysisSaysExceedsWithoutTheAmount() {
+        val food = nutella.copy(id = "x", per100 = Nutrients(2250.0, 81.0, 0.0, 285.0, 0.0, 60.0, 130.0, 10.0))
+        rule.setContent {
+            NutriDespensaTheme {
+                AnalysisScreen(Diet("d", "Dieta 1", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.PANTRY, "x", "X", 100.0))))),
+                    Targets(2100.0, 87.0, 283.0, 71.0, 25.0, 5.0), FoodCatalog(mapOf("x" to food), emptyMap()), 1, {}, {}, {})
+            }
+        }
+        rule.onNodeWithText("+150").assertIsDisplayed()                        // energia, como antes
+        rule.onNodeWithText("Carboidratos", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Excede").assertIsDisplayed()                      // gordura +10
+        assertEquals(2, rule.onAllNodesWithText("Excede muito").fetchSemanticsNodes().size)  // proteína +43 e sal +5
+        assertEquals(2, rule.onAllNodesWithText("OK").fetchSemanticsNodes().size)            // carboidratos +2 e fibra
     }
 }

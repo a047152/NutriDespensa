@@ -131,7 +131,7 @@ enum class FieldIssue(val label: String) { NOT_READ("Não lido"), SUSPICIOUS("Va
 /**
  * Regras de plausibilidade para valores por 100 g.
  * Um valor é suspeito se for impossível (ex. proteína > 100 g/100 g, saturados > lípidos,
- * açúcares > hidratos, soma > 100 g) ou se a energia não bater certo com os macronutrientes.
+ * açúcares > carboidratos, soma > 100 g) ou se a energia não bater certo com os macronutrientes.
  */
 object NutrientValidator {
 
@@ -162,7 +162,7 @@ object NutrientValidator {
             listOf(Nutrient.FAT, Nutrient.CARBS, Nutrient.PROTEIN).maxByOrNull { v[it] ?: 0.0 }?.let(::flag)
         }
 
-        // Energia vs macros (Regulamento UE 1169/2011: 9 kcal/g lípidos, 4 hidratos e proteína, 2 fibra).
+        // Energia vs macros (Regulamento UE 1169/2011: 9 kcal/g lípidos, 4 carboidratos e proteína, 2 fibra).
         val kcal = v.kcal
         if (kcal != null && v.fat != null && v.carbs != null && v.protein != null) {
             val expected = 9 * v.fat + 4 * v.carbs + 4 * v.protein + 2 * (v.fiber ?: 0.0)

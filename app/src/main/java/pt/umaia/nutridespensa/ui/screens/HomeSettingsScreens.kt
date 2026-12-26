@@ -34,6 +34,7 @@ import pt.umaia.nutridespensa.data.Diet
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Targets
 import pt.umaia.nutridespensa.domain.Analyzer
+import pt.umaia.nutridespensa.domain.alerts
 import pt.umaia.nutridespensa.domain.FoodCatalog
 import pt.umaia.nutridespensa.domain.NutrientCheck
 import pt.umaia.nutridespensa.domain.Status
@@ -112,14 +113,14 @@ fun HomeScreen(
                     ThinBar((totals[Nutrient.KCAL] / targets.kcal).toFloat(), Nd.Green)
                     Text(
                         "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)}/${fmt(targets.protein, 0)} g · " +
-                            "Hidratos ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
+                            "Carboidratos ${fmt(totals[Nutrient.CARBS], 0)}/${fmt(targets.carbs, 0)} g · " +
                             "Gordura ${fmt(totals[Nutrient.FAT], 0)}/${fmt(targets.fat, 0)} g",
                         style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
                     )
                 }
                 val missing = catalog.missingNames(diet)
                 MissingBox(missing)
-                val alerts = checks.filter { it.status != Status.OK && it.nutrient != Nutrient.KCAL }
+                val alerts = checks.alerts()
                 if (alerts.isEmpty()) {
                     InfoBox { Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold) }
                 } else {

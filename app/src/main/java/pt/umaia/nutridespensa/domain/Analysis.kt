@@ -10,6 +10,7 @@ import pt.umaia.nutridespensa.data.Product
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.data.Targets
 import pt.umaia.nutridespensa.data.Totals
+import kotlin.math.roundToInt
 
 /** Encontra os valores por 100 g de um item da dieta (despensa ou tabela genérica). */
 class FoodCatalog(
@@ -50,17 +51,47 @@ data class NutrientCheck(
 ) {
     /** Quanto falta (positivo) ou excede (negativo) em relação à meta. */
     val gap get() = target - value
+    /** Muito acima da meta. A energia e a fibra não têm este aviso. */
+    val muchExcess get() = status == Status.EXCESS && when (nutrient) {
+        Nutrient.KCAL, Nutrient.FIBER -> false
+        Nutrient.SALT -> Analyzer.over(value, target) >= Analyzer.SALT_MUCH_EXCESS_G - 1e-6
+        else -> Analyzer.over(value, target) > Analyzer.MUCH_EXCESS_G
+    }
+
+    /** Texto do estado: «Falta», «OK», «Excede» ou «Excede muito». */
+    val label get() = if (muchExcess) "Excede muito" else status.label
+
     /** Desvio relativo, usado para escolher a maior falta/excesso. */
     val relative get() = if (target == 0.0) 0.0 else kotlin.math.abs(gap) / target
 }
 
+/** O que se mostra como alerta. A falta de energia fica de fora: já se vê no total de kcal. */
+fun List<NutrientCheck>.alerts() = filter { it.status != Status.OK && !(it.nutrient == Nutrient.KCAL && it.status == Status.MISSING) }
+
 /**
  * Compara os totais do dia com as metas.
- * Alvos (energia, proteína, hidratos, gordura): tolerância de ±10 % conta como OK.
- * Fibra: mínimo. Sal: máximo.
+ * Falta (energia, proteína, carboidratos, gordura): mais de 10 % abaixo da meta. Fibra: abaixo do mínimo.
+ * Excesso, em quantidade fixa acima da meta:
+ * - proteína, carboidratos e gordura: 10 g ou mais; mais de 30 g é «Excede muito»;
+ * - sal: mais de 1 g; 5 g ou mais é «Excede muito»;
+ * - energia: mais de 100 kcal. A fibra nunca excede.
  */
 object Analyzer {
     const val TOLERANCE = 0.10
+    const val EXCESS_G = 10.0
+    const val MUCH_EXCESS_G = 30.0
+    const val SALT_EXCESS_G = 1.0
+    const val SALT_MUCH_EXCESS_G = 5.0
+    const val EXCESS_KCAL = 100.0
+
+    /**
+     * Quanto passa da meta, com os valores arredondados como aparecem no ecrã (sem casas decimais a partir de 10).
+     * Assim «97 / 87 g» conta sempre como 10 g a mais. No sal, que tem casas decimais, as comparações levam
+     * uma folga de 1e-6, porque 6,1 − 5,1 pode dar 0,9999… ou 1,0000…1.
+     */
+    fun over(value: Double, target: Double): Double = shown(value) - shown(target)
+
+    private fun shown(v: Double) = if (v >= 10) v.roundToInt().toDouble() else (v * 10).roundToInt() / 10.0
 
     fun analyze(t: Totals, targets: Targets): List<NutrientCheck> = listOf(
         range(Nutrient.KCAL, t[Nutrient.KCAL], targets.kcal),
@@ -73,14 +104,15 @@ object Analyzer {
         ),
         NutrientCheck(
             Nutrient.SALT, t[Nutrient.SALT], targets.salt, TargetKind.MAX,
-            if (t[Nutrient.SALT] > targets.salt) Status.EXCESS else Status.OK
+            if (over(t[Nutrient.SALT], targets.salt) > SALT_EXCESS_G + 1e-6) Status.EXCESS else Status.OK
         ),
     )
 
     private fun range(n: Nutrient, v: Double, target: Double): NutrientCheck {
         val status = when {
             v < target * (1 - TOLERANCE) -> Status.MISSING
-            v > target * (1 + TOLERANCE) -> Status.EXCESS
+            n == Nutrient.KCAL && over(v, target) > EXCESS_KCAL -> Status.EXCESS
+            n != Nutrient.KCAL && over(v, target) >= EXCESS_G -> Status.EXCESS
             else -> Status.OK
         }
         return NutrientCheck(n, v, target, TargetKind.RANGE, status)

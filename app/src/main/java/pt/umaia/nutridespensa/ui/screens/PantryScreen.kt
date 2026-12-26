@@ -1,5 +1,11 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.domain.StockRules
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
@@ -30,7 +36,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +87,7 @@ fun PantryScreen(
     onEdit: (Product) -> Unit,
     onRanOut: (Product) -> Unit,
     onDelete: (Product) -> Unit,
+    onQuantity: (Product, delta: Int) -> Unit = { _, _ -> },
 ) {
     var query by remember { mutableStateOf("") }
     var ranOut by remember { mutableStateOf<Product?>(null) }
@@ -115,20 +121,15 @@ fun PantryScreen(
                             productAmountText(p)?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.GreenDark)
                             }
-                            Text(
-                                productSubtitle(p) + if (p.pendingSync) " · por sincronizar" else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (p.pendingSync) Nd.Orange else Nd.Muted,
-                            )
+                            // O que falta sincronizar aparece só na faixa «Sem rede», para a linha não piscar a cada toque.
+                            Text(productSubtitle(p), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                         }
+                        // Com 1 unidade o «−» fica apagado: para dizer que acabou há o carrinho.
+                        RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.name}", enabled = p.quantity > 1) { onQuantity(p, -1) }
+                        RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.name}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
                         // Acabou: sai da despensa e vai para a lista de compras.
-                        IconButton(onClick = { ranOut = p }) {
-                            Icon(painterResource(R.drawable.ic_add_to_cart),
-                                contentDescription = "${p.name} acabou, adicionar à lista de compras", tint = Nd.Green)
-                        }
-                        IconButton(onClick = { deleting = p }) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Apagar ${p.name}", tint = Nd.Muted)
-                        }
+                        RowAction(R.drawable.ic_add_to_cart, "${p.name} acabou, adicionar à lista de compras") { ranOut = p }
+                        RowAction(R.drawable.ic_delete, "Apagar ${p.name}", tint = Nd.Muted) { deleting = p }
                     }
                     Divider()
                 }
@@ -168,4 +169,16 @@ fun PantryScreen(
             dismissButton = { TextButton(onClick = { ranOut = null }) { Text("Cancelar") } },
         )
     }
+}
+
+/** Ícone de uma linha da despensa. São quatro lado a lado, por isso têm 40 de largura (e 48 de altura). */
+@Composable
+private fun RowAction(icon: Int, description: String, tint: Color = Nd.Green, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        Modifier.size(width = 40.dp, height = 48.dp).clip(RoundedCornerShape(50))
+            // Apagado, segura o toque: sem isto a linha por baixo abria a edição do produto.
+            .then(if (enabled) Modifier else Modifier.pointerInput(Unit) { detectTapGestures { } })
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(painterResource(icon), contentDescription = description, tint = if (enabled) tint else Nd.Border) }
 }

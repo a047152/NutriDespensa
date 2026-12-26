@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import pt.umaia.nutridespensa.data.Connectivity
 import pt.umaia.nutridespensa.data.Diet
 import pt.umaia.nutridespensa.data.DietItem
+import pt.umaia.nutridespensa.data.Meal
 import pt.umaia.nutridespensa.data.GenericFood
 import pt.umaia.nutridespensa.data.GenericFoodTable
 import pt.umaia.nutridespensa.data.Goal
@@ -242,6 +243,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return id
     }
 
+    /** Parte da quantidade mais recente, para toques seguidos contarem todos. */
+    fun changeQuantity(id: String, delta: Int) {
+        val p = products.value.firstOrNull { it.id == id } ?: return
+        repo?.saveStock(StockRules.changeQuantity(p, delta))
+    }
+
     fun markRanOut(p: Product) = repo?.saveStock(StockRules.ranOut(p))
     fun deleteProduct(id: String) = repo?.deleteProduct(id)
     /** Anular: volta a gravar o produto tal como estava, com o mesmo id (as dietas que o usam continuam certas). */
@@ -277,6 +284,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (i != mealIdx) m else m.copy(items = m.items.mapIndexedNotNull { j, it -> if (j == itemIdx) item else it })
         })
     )
+
+    /** Anular: volta a pôr a refeição, com os alimentos, no sítio de onde saiu. */
+    fun restoreMeal(dietId: String, index: Int, meal: Meal) {
+        diets.value.firstOrNull { it.id == dietId }?.let { saveDiet(it.restoreMeal(index, meal)) }
+    }
+
+    /** Anular uma troca: repõe [old] se o substituto [new] ainda estiver no mesmo sítio. */
+    fun undoReplace(dietId: String, mealIdx: Int, itemIdx: Int, old: DietItem, new: DietItem) {
+        val diet = diets.value.firstOrNull { it.id == dietId } ?: return
+        if (diet.meals.getOrNull(mealIdx)?.items?.getOrNull(itemIdx) == new) updateItem(diet, mealIdx, itemIdx, old)
+    }
 
     /** Anular: volta a pôr o alimento na refeição de onde saiu. */
     fun restoreItem(dietId: String, mealIdx: Int, itemIdx: Int, item: DietItem) {

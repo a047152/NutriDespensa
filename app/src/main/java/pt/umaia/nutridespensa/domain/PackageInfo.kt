@@ -92,6 +92,9 @@ object StockRules {
         if (p.stock == Stock.TO_BUY) p.copy(stock = Stock.HAVE, extraToBuy = 0, inCart = false)
         else p.copy(quantity = plus(p.quantity, p.extraToBuy), extraToBuy = 0, inCart = false)
 
+    /** Botões «−» e «+» da despensa: mais ou menos uma embalagem, nunca abaixo de 1. */
+    fun changeQuantity(p: Product, delta: Int): Product = p.copy(quantity = (p.quantity + delta).coerceIn(1, MAX))
+
     /** Acabou em casa: passa a estar só por comprar. */
     fun ranOut(p: Product): Product =
         if (p.stock == Stock.TO_BUY) p

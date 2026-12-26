@@ -379,11 +379,12 @@ fun SoftTag(text: String) = Tag(text, color = Nd.GreenDark, border = Nd.Border, 
 fun StockTag(stock: Stock) =
     if (stock == Stock.HAVE) Tag(stock.label) else Tag(stock.label, color = Nd.Orange, border = Nd.Orange)
 
+/** Só as exceções: o que vem da despensa é o normal e não leva etiqueta. */
 @Composable
 fun OriginTag(origin: ItemOrigin, stock: Stock?) = when {
     origin == ItemOrigin.INSA -> Tag("INSA")
     stock == Stock.TO_BUY -> Tag("Por comprar", color = Nd.Orange, border = Nd.Orange)
-    else -> Tag("Despensa")
+    else -> Unit
 }
 
 // ---------------------------------------------------------------- Caixas

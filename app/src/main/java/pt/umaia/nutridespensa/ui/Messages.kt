@@ -34,6 +34,8 @@ object MessageText {
 
     fun removed(name: String): String = "«${short(name)}» removido da dieta"
 
+    fun replaced(old: String, new: String): String = "«${short(old)}» trocado por «${short(new)}»"
+
     fun deleted(products: List<Product>): String =
         if (products.size == 1) "«${short(products[0].name)}» apagado" else "${products.size} produtos apagados"
 
@@ -65,11 +67,13 @@ class Messages(val host: SnackbarHostState, private val scope: CoroutineScope) {
     }
 
     /** Para outras remoções (ex.: um alimento de uma dieta). */
-    fun showRemoved(name: String, onUndo: () -> Unit) {
+    fun showRemoved(name: String, onUndo: () -> Unit) = showWithUndo(MessageText.removed(name), onUndo)
+
+    fun showWithUndo(text: String, onUndo: () -> Unit) {
         job?.cancel()
         deleted.clear()
         job = scope.launch {
-            val r = host.showSnackbar(MessageText.removed(name), actionLabel = "Anular", duration = SnackbarDuration.Long)
+            val r = host.showSnackbar(text, actionLabel = "Anular", duration = SnackbarDuration.Long)
             if (r == SnackbarResult.ActionPerformed) onUndo()
         }
     }

@@ -172,7 +172,7 @@ fun GoalsScreen(
     val rows = listOf(
         listOf("kcal", "Energia", "", "kcal"),
         listOf("protein", "Proteína", "", "g"),
-        listOf("carbs", "Hidratos", "", "g"),
+        listOf("carbs", "Carboidratos", "", "g"),
         listOf("fat", "Gordura", "", "g"),
         listOf("fiber", "Fibra", "≥ ", "g"),
         listOf("salt", "Sal", "≤ ", "g"),

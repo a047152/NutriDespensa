@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 /** Compara alimentos pelos nutrientes, para encontrar o substituto mais parecido. */
 object Similarity {
     /**
-     * Peso de cada grama na comparação. Proteína, hidratos e gordura contam pela energia que dão (4, 4 e 9 kcal/g),
+     * Peso de cada grama na comparação. Proteína, carboidratos e gordura contam pela energia que dão (4, 4 e 9 kcal/g),
      * por isso a energia já está incluída. Os outros nutrientes pesam menos e servem para desempatar.
      */
     private val weights = mapOf(
@@ -43,6 +43,19 @@ object Similarity {
         val g = ((minOf(best, limit) / step).roundToInt() * step).toDouble()
         if (g <= 0) return null
         return Match(g, sqrt(a.zip(b).sumOf { (x, y) -> (x - y * g) * (x - y * g) } / aa))
+    }
+
+    /**
+     * Quão parecido é o papel dos dois alimentos no prato, de 0 a 1: compara a parte da energia que vem da proteína,
+     * dos carboidratos e da gordura, sem olhar às quantidades. Arroz e batata dão quase 1; arroz e atum, quase 0.
+     */
+    fun sameRole(a: Nutrients, b: Nutrients): Double {
+        val macros = listOf(Nutrient.PROTEIN, Nutrient.CARBS, Nutrient.FAT)
+        if (macros.any { a[it] == null || b[it] == null }) return 0.0
+        val x = macros.map { a[it]!! * weights.getValue(it) }
+        val y = macros.map { b[it]!! * weights.getValue(it) }
+        val size = sqrt(x.sumOf { it * it }) * sqrt(y.sumOf { it * it })
+        return if (size <= 0.0) 0.0 else x.zip(y).sumOf { (p, q) -> p * q } / size
     }
 
     /** O alimento genérico é o mesmo que está em falta? Ex.: «Brócolos» e «Brócolos, cozidos». */

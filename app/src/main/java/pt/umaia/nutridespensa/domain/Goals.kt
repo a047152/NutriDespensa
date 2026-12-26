@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
  *    mulher = 10·peso + 6,25·altura − 5·idade − 161
  * 2. Gasto total = basal × fator de atividade.
  * 3. Ajuste ao objetivo: perder −15 %, manter 0 %, ganhar +10 %.
- * 4. Macronutrientes: proteína em g/kg de peso, gordura 30 % da energia, hidratos ficam com o resto.
+ * 4. Macronutrientes: proteína em g/kg de peso, gordura 30 % da energia, carboidratos ficam com o resto.
  * Fibra ≥ 25 g e sal ≤ 5 g são valores de referência gerais para adultos.
  */
 object GoalCalculator {
