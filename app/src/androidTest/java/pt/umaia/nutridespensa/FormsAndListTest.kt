@@ -1,5 +1,23 @@
 package pt.umaia.nutridespensa
 
+import pt.umaia.nutridespensa.ui.screens.GenericFoodSheet
+import pt.umaia.nutridespensa.ui.toDraft
+import pt.umaia.nutridespensa.data.GenericFood
+import pt.umaia.nutridespensa.ui.screens.SettingsScreen
+import pt.umaia.nutridespensa.data.Goal
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import pt.umaia.nutridespensa.ui.screens.CompareScreen
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -113,7 +131,7 @@ class FormsAndListTest {
         rule.setContent {
             NutriDespensaTheme {
                 ShoppingScreen(emptyList(), emptyList(), manual,
-                    onCheck = { _, _ -> }, onEdit = {}, onRemove = {}, onFinish = {}, onAddManual = {},
+                    onCheck = { _, _ -> }, onEdit = {}, onRemove = {}, onFinish = {}, onAddProduct = {},
                     onCheckManual = { _, _ -> }, onDeleteManual = {})
             }
         }
@@ -150,22 +168,24 @@ class FormsAndListTest {
 
     @Test fun missingNameIsOnlyShownAfterTouchingTheField() {
         var draft by mutableStateOf(ProductDraft(source = Source.MANUAL, stock = Stock.HAVE))
-        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, true, false, { draft = it(draft) }, {}, {}, {}) } }
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, { draft = it(draft) }, {}, {}, {}) } }
         rule.onNodeWithText("Falta o nome").assertDoesNotExist()
         rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Pão")
         rule.onNodeWithText("Pão").performTextClearance()
         rule.onNodeWithText("Falta o nome").assertIsDisplayed()
     }
 
-    @Test fun productFormHasNoOriginTag() {
+    @Test fun onlyTheEditFormSaysHowTheProductWasAdded() {
         var draft by mutableStateOf(ProductDraft(source = Source.MANUAL, stock = Stock.HAVE))
-        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, true, false, { draft = it(draft) }, {}, {}, {}) } }
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, { draft = it(draft) }, {}, {}, {}) } }
         // A etiqueta tinha “· por 100 g” em todas as origens; o título “Valores por 100 g” fica.
         for (source in Source.entries) for (id in listOf(null, "x")) {
             draft = draft.copy(source = source, editingId = id)
             rule.waitForIdle()
             rule.onNodeWithText(if (id == null) "Confirmar valores" else "Editar produto").assertIsDisplayed()
             rule.onNodeWithText("· por 100", substring = true).assertDoesNotExist()
+            if (id == null) rule.onNodeWithText(source.addedText).assertDoesNotExist()
+            else rule.onNodeWithText(source.addedText).assertIsDisplayed()
         }
     }
 
@@ -351,5 +371,232 @@ class FormsAndListTest {
         rule.onNodeWithText("Excede").assertIsDisplayed()                      // gordura +10
         assertEquals(2, rule.onAllNodesWithText("Excede muito").fetchSemanticsNodes().size)  // proteína +43 e sal +5
         assertEquals(2, rule.onAllNodesWithText("OK").fetchSemanticsNodes().size)            // carboidratos +2 e fibra
+    }
+
+    @Test fun editingUsesOnlyTheTwoQuantities() {
+        var draft by mutableStateOf(ProductDraft(editingId = "n", name = "Nutella", values = nutella.per100, stock = Stock.HAVE, quantity = 1))
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, { draft = it(draft) }, {}, {}, {}) } }
+        rule.onNodeWithText("Já tenho").assertDoesNotExist()
+        rule.onNodeWithText("Por comprar").assertDoesNotExist()
+        rule.onAllNodesWithContentDescription("Menos uma unidade").onFirst().performClick()
+        assertEquals(1, draft.quantity)                                   // sem nada por comprar, não desce de 1
+        rule.onAllNodesWithContentDescription("Mais uma unidade").onLast().performClick()
+        rule.onAllNodesWithContentDescription("Menos uma unidade").onFirst().performClick()
+        assertEquals(Stock.TO_BUY to 1, draft.stock to draft.quantity)    // 0 em casa: só na lista
+        rule.onAllNodesWithContentDescription("Mais uma unidade").onFirst().performClick()
+        assertEquals(Triple(Stock.HAVE, 1, 1), Triple(draft.stock, draft.quantity, draft.extraToBuy))
+    }
+
+    @Test fun relatedNutrientsAreSideBySide() {
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(ProductDraft(), {}, {}, {}, {}) } }
+        fun top(t: String) = rule.onNodeWithText(t).getUnclippedBoundsInRoot().top
+        assertEquals(top("Gordura"), top("Saturados"))
+        assertEquals(top("Carboidratos"), top("Açúcares"))
+    }
+
+    @Test fun shoppingButtonExplainsWhyItIsOff() {
+        var p by mutableStateOf(nutella.copy(stock = Stock.TO_BUY))
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(emptyList(), listOf(p), emptyList(), { _, c -> p = p.copy(inCart = c) }, {}, {}, {}, {}, { _, _ -> }, {}) } }
+        rule.onNodeWithText("Marca o que já compraste.").assertIsDisplayed()
+        rule.onNodeWithText("Nutella").performClick()
+        rule.onNodeWithText("Marca o que já compraste.").assertDoesNotExist()
+        rule.onNodeWithText("Compras feitas (1)").assertIsEnabled()
+    }
+
+    @Test fun impossibleValueTypedByHandHasToBeConfirmed() {
+        val ok = Nutrients(kcal = 97.0, fat = 5.0, saturates = 3.0, carbs = 4.0, sugars = 4.0, fiber = 0.0, protein = 9.0, salt = 0.1)
+        var draft by mutableStateOf(ProductDraft(name = "Iogurte", values = ok, stock = Stock.HAVE))
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, { draft = it(draft) }, {}, {}, {}) } }
+        rule.onNodeWithText("Guardar na despensa").assertIsEnabled()
+        rule.onNodeWithText("3").performTextClearance()
+        rule.onAllNodes(hasSetTextAction())[5].performTextInput("11")
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithText("Maior do que a gordura").assertExists()
+        rule.onNodeWithText("Guardar (falta confirmar 1)").assertIsNotEnabled()
+        rule.onNodeWithText("Está certo").performScrollTo().performClick()
+        rule.onNodeWithText("Maior do que a gordura").assertDoesNotExist()
+        rule.onNodeWithText("Guardar na despensa").assertIsEnabled()
+    }
+
+    @Test fun oldProductWithOddValuesCanStillBeSaved() {
+        val odd = Nutrients(1.0, 1.0, 11.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        val draft = ProductDraft(editingId = "p", name = "Pao", values = odd, savedValues = odd, stock = Stock.HAVE)
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, {}, {}, {}, {}) } }
+        rule.onNodeWithText("Maior do que a gordura").assertExists()
+        rule.onNodeWithText("Guardar alterações").assertIsEnabled()
+    }
+
+    private val goals = Targets(2100.0, 110.0, 250.0, 70.0, 25.0, 5.0)
+
+    @Test fun stockNumberIsWholeWithVeryLargeText() {
+        rule.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, 2f)) {
+                NutriDespensaTheme { PantryScreen(listOf(nutella.copy(quantity = 88)), {}, {}, {}, {}) }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText("88", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertEquals(false, layouts[0].hasVisualOverflow)
+        assertEquals(1, layouts[0].lineCount)
+    }
+
+    @Test fun pantrySearchIgnoresAccents() {
+        rule.setContent { NutriDespensaTheme { PantryScreen(listOf(nutella, nutella.copy(id = "p", name = "Pão")), {}, {}, {}, {}) } }
+        rule.onNode(hasSetTextAction()).performTextInput("pao")
+        rule.onNodeWithText("Pão").assertIsDisplayed()
+        rule.onNodeWithText("Nutella").assertDoesNotExist()
+    }
+
+    @Test fun severalFoodsAreAddedWithoutReopeningTheSheet() {
+        var diet by mutableStateOf(Diet.empty("d", "Dieta 1"))
+        val bread = nutella.copy(id = "p", name = "Pão")
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(diet, goals, FoodCatalog(mapOf("n" to nutella, "p" to bread), emptyMap()), emptyList(), true, {}, { diet = it }, { _, _ -> }, {}, {})
+        } }
+        rule.onAllNodesWithText("+ Adicionar alimento").onFirst().performClick()
+        for (name in listOf("Nutella", "Pão")) {
+            rule.onAllNodesWithText(name).onLast().performClick()
+            rule.onNodeWithText("Adicionar").performClick()
+            rule.onNodeWithText("Adicionado: $name", substring = true).assertExists()
+        }
+        assertEquals(listOf("Nutella", "Pão"), diet.meals[0].items.map { it.name })
+        rule.onNodeWithText("Concluir").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Concluir").assertDoesNotExist()
+    }
+
+    @Test fun suggestionsCanBeSavedOnceOneIsApplied() {
+        var saved = 0
+        val diet = Diet.empty("d", "Dieta 1")
+        var session by mutableStateOf(SuggestionSession(diet, diet))
+        rule.setContent { NutriDespensaTheme { SuggestionsScreen(session, emptyList(), goals, FoodCatalog(emptyMap(), emptyMap()), {}, {}, {}, {}, {}, { saved++ }) } }
+        rule.onNodeWithText("Guardar dieta").assertDoesNotExist()
+        session = session.copy(changes = listOf("x"))
+        rule.onNodeWithText("Guardar dieta").performClick()
+        assertEquals(1, saved)
+    }
+
+    @Test fun shoppingListIsOfferedOnlyWhenSomethingIsMissing() {
+        var product by mutableStateOf(nutella)
+        val diet = Diet("d", "Dieta 1", listOf(Meal("Lanche", listOf(DietItem(ItemOrigin.PANTRY, "n", "Nutella", 30.0)))))
+        rule.setContent { NutriDespensaTheme { CompareScreen(SuggestionSession(diet, diet), goals, FoodCatalog(mapOf("n" to product), emptyMap()), {}, {}, {}, {}, {}) } }
+        rule.onNodeWithText("Guardar dieta").performClick()
+        rule.onNodeWithText("Ver lista de compras").assertDoesNotExist()
+        product = nutella.copy(stock = Stock.TO_BUY)
+        rule.onNodeWithText("Ainda não tens em casa: Nutella.").assertIsDisplayed()
+        rule.onNodeWithText("Ver lista de compras").assertIsDisplayed()
+    }
+
+    @Test fun tappingAGoalIsReadyToType() {
+        rule.setContent { NutriDespensaTheme { GoalsScreen(profile, null, null, {}, editing = true) { _, _ -> } } }
+        rule.onNodeWithText("Fibra").performClick()
+        rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("31")
+        rule.onNode(hasSetTextAction()).assertTextContains("31")
+    }
+
+    @Test fun firstProfileAsksForSexAndActivity() {
+        var saved: Profile? = null
+        rule.setContent { NutriDespensaTheme { ProfileScreen(null, null) { saved = it } } }
+        val fields = rule.onAllNodes(hasSetTextAction())
+        fields[0].performTextInput("25"); fields[1].performTextInput("165"); fields[2].performTextInput("60")
+        rule.onNodeWithText("Sou adulto", substring = true).performClick()
+        rule.onNodeWithText("Seguinte").performClick()
+        assertEquals(null, saved)
+        assertEquals(2, rule.onAllNodesWithText("Escolhe uma opção.").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Masculino").performClick()
+        rule.onNodeWithText("Escolher").performClick()
+        rule.onNodeWithText(Activity.LIGHT.label).performClick()
+        rule.onNodeWithText("Seguinte").performClick()
+        assertEquals(Profile(25, Sex.MALE, 165.0, 60.0, Activity.LIGHT), saved)
+    }
+
+    /** O Android recria o ecrã ao rodar um tablet ou ao mudar a letra: o que se escreveu fica. */
+    @Test fun formsKeepWhatWasTypedWhenTheScreenIsRecreated() {
+        val restore = StateRestorationTester(rule)
+        var goals by mutableStateOf(false)
+        restore.setContent { NutriDespensaTheme {
+            if (goals) GoalsScreen(profile, null, null, {}, editing = true) { _, _ -> } else ProfileScreen(profile, {}, editing = true) {}
+        } }
+        rule.onNodeWithText("25").performTextReplacement("45")
+        rule.onNodeWithText("Masculino").performClick()
+        restore.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("45").assertIsDisplayed()
+        goals = true
+        rule.onNodeWithText("Fibra").performClick()
+        rule.onNode(hasSetTextAction()).performTextReplacement("31")
+        restore.emulateSavedInstanceStateRestore()
+        rule.onNode(hasSetTextAction()).assertTextContains("31")
+    }
+
+    @Test fun changingTheGoalAsksBeforeReplacingTypedTargets() {
+        var changed = false
+        rule.setContent { NutriDespensaTheme { GoalsScreen(profile, null, null, {}, editing = true, onChanged = { changed = it }) { _, _ -> } } }
+        rule.onNodeWithText("Refazer as metas?").assertDoesNotExist()
+        rule.onNodeWithText("Fibra").performClick()
+        rule.onNode(hasSetTextAction()).performTextReplacement("31")
+        rule.waitForIdle()
+        assertEquals(true, changed)
+        rule.onNodeWithText("Manter").performClick()              // o que já estava escolhido: não muda nada
+        rule.onNode(hasSetTextAction()).assertTextContains("31")
+        rule.onNodeWithText("Perder peso").performClick()
+        rule.onNodeWithText("Cancelar").performClick()
+        rule.onNode(hasSetTextAction()).assertTextContains("31")
+        rule.onNodeWithText("Perder peso").performClick()
+        rule.onNodeWithText("Refazer").performClick()
+        rule.onNodeWithText("≥ 25 g").assertExists()
+        rule.onNodeWithText("Ganhar músculo").performClick()      // nada escrito à mão: não pergunta
+        rule.onNodeWithText("Refazer as metas?").assertDoesNotExist()
+    }
+
+    @Test fun targetsThatDoNotAddUpAreExplained() {
+        rule.setContent { NutriDespensaTheme { GoalsScreen(profile, Goal.MAINTAIN, Targets(2000.0, 150.0, 300.0, 89.0), {}, editing = true) { _, _ -> } } }
+        rule.onNodeWithText("mais do que a meta de energia", substring = true).assertExists()
+        rule.onNodeWithText("Guardar alterações").assertIsEnabled()
+    }
+
+    @Test fun signingOutAlwaysAsks() {
+        var out = 0
+        rule.setContent { NutriDespensaTheme { SettingsScreen("ana@exemplo.pt", null, 0, {}, { out++ }) } }
+        rule.onNodeWithText("Terminar sessão").performClick()
+        assertEquals(0, out)
+        rule.onNodeWithText("Terminar").performClick()
+        assertEquals(1, out)
+    }
+
+    @Test fun pantryCountsWhatTheSearchFound() {
+        rule.setContent { NutriDespensaTheme { PantryScreen(listOf(nutella, nutella.copy(id = "p", name = "Pão")), {}, {}, {}, {}) } }
+        rule.onNodeWithText("2 produtos").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("pao")
+        rule.onNodeWithText("1 de 2 produtos").assertIsDisplayed()
+    }
+
+    @Test fun genericFoodIsFoundAndCanBeSaved() {
+        val banana = GenericFood("banana", "Banana", "Fruta", Nutrients(95.0, 0.3, 0.1, 21.8, 19.0, 2.0, 1.2, 0.0))
+        var draft by mutableStateOf<ProductDraft?>(null)
+        rule.setContent { NutriDespensaTheme {
+            draft?.let { ConfirmScreen(it, { f -> draft = f(it) }, {}, {}, {}) }
+                ?: GenericFoodSheet(listOf(banana, GenericFood("maca", "Maçã", "Fruta", banana.per100)), {}) { draft = it.toDraft(Stock.HAVE) }
+        } }
+        rule.onNode(hasSetTextAction()).performTextInput("bana")
+        rule.onNodeWithText("Maçã").assertDoesNotExist()
+        rule.onNodeWithText("95 kcal /100 g").performClick()
+        rule.onNodeWithText("Guardar na despensa").assertIsEnabled()
+        assertEquals(Source.INSA, draft!!.source)
+    }
+
+    @Test fun dietOnlyTagsWhatIsToBuy() {
+        val rice = GenericFood("r", "Arroz branco", "Cereais", Nutrients(kcal = 130.0))
+        val diet = Diet("d", "Dieta 1", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.INSA, "r", rice.name, 150.0)))))
+        var products by mutableStateOf(emptyMap<String, Product>())
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(diet, Targets(2100.0, 110.0, 250.0, 70.0), FoodCatalog(products, mapOf("r" to rice)), emptyList(), true,
+                onBack = {}, onSave = {}, onRemoveItem = { _, _ -> }, onAnalyze = {}, onNewProductToBuy = {})
+        } }
+        rule.onNodeWithText("INSA").assertDoesNotExist()
+        rule.onNodeWithText("Por comprar").assertIsDisplayed()
+        products = mapOf("insa-r" to Product("insa-r", rice.name, per100 = rice.per100, source = Source.INSA, stock = Stock.HAVE))
+        rule.waitForIdle()
+        rule.onNodeWithText("Por comprar").assertDoesNotExist()
     }
 }

@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import pt.umaia.nutridespensa.domain.Search
 import pt.umaia.nutridespensa.ui.uniqueKeys
 import pt.umaia.nutridespensa.ui.listItem
 import pt.umaia.nutridespensa.ui.KeepScroll
@@ -90,7 +94,7 @@ import pt.umaia.nutridespensa.domain.FoodCatalog
 import pt.umaia.nutridespensa.domain.SuggestionEngine
 import pt.umaia.nutridespensa.ui.AppTopBar
 import pt.umaia.nutridespensa.ui.EmptyState
-import pt.umaia.nutridespensa.ui.OriginTag
+import pt.umaia.nutridespensa.ui.StockTag
 import pt.umaia.nutridespensa.ui.StatusColors
 import pt.umaia.nutridespensa.ui.Tag
 import pt.umaia.nutridespensa.ui.fmt
@@ -139,8 +143,8 @@ fun DaysScreen(
                                     if (active) SoftTag("ativa")
                                 }
                                 Text(
-                                    "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal" + (if (d.pendingSync) " · por sincronizar" else ""),
-                                    style = MaterialTheme.typography.bodySmall, color = if (d.pendingSync) Nd.Orange else Nd.Muted,
+                                    "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal",
+                                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
                                 )
                             }
                             // Só este botão muda a dieta de hoje. Abrir uma dieta não a ativa.
@@ -245,7 +249,9 @@ fun DayEditorScreen(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 val missing = catalog.missingNames(diet)
-                if (missing.isNotEmpty()) item(key = "missing") { MissingBox(missing, Modifier.padding(top = 4.dp), onSubstitutes) }
+                if (missing.isNotEmpty()) item(key = "missing") { MissingBox(missing, Modifier.padding(top = 4.dp),
+                    // Só há substitutos a propor para o que acabou; os alimentos INSA já estão na lista de compras.
+                    onClick = onSubstitutes.takeIf { diet.allItems.any(catalog::isMissing) }) }
                 shown.meals.forEachIndexed { mi, meal ->
                     item(key = "meal-${mealKeys[mi]}") {
                         Row(Modifier.listItem(this).fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -269,11 +275,12 @@ fun DayEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("${item.name} · ${fmt(item.grams, 0)} g", style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
-                                        if (exists) Text("${fmt(kcal, 0)} kcal", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-                                        else Text("Já não existe na despensa", style = MaterialTheme.typography.bodySmall, color = Nd.Orange)
+                                        Text(item.name, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
+                                        // O peso vai sempre na segunda linha, para um nome comprido não o empurrar.
+                                        if (exists) Text("${fmt(item.grams, 0)} g · ${fmt(kcal, 0)} kcal", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                                        else Text("${fmt(item.grams, 0)} g · já não existe na despensa", style = MaterialTheme.typography.bodySmall, color = Nd.Orange)
                                     }
-                                    OriginTag(item.origin, catalog.product(item)?.stock)
+                                    if (catalog.toBuy(item) != null) StockTag(Stock.TO_BUY)
                                     // Sem valores nutricionais (produto apagado) não há com que comparar.
                                     if (exists) IconButton(onClick = { replacing = mi to ii }) {
                                         Icon(painterResource(R.drawable.ic_swap), contentDescription = "Substituir ${item.name}", tint = Nd.Green)
@@ -356,8 +363,8 @@ fun DayEditorScreen(
             generic = generic,
             online = online,
             onDismiss = { addingTo = null },
+            // O painel fica aberto, para juntar vários alimentos seguidos.
             onAdd = { item ->
-                addingTo = null
                 onSave(diet.copy(meals = diet.meals.mapIndexed { i, m -> if (i == mi) m.copy(items = m.items + item) else m }))
             },
             onNewProductToBuy = { addingTo = null; onNewProductToBuy(it) },
@@ -449,10 +456,13 @@ private fun AddFoodSheet(
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<Triple<ItemOrigin, String, Pair<String, Nutrients>>?>(null) }
     var grams by remember { mutableStateOf("100") }
+    var added by remember { mutableStateOf(emptyList<String>()) }
+    /** O último alimento adicionado entrou na lista de compras. */
+    var listed by remember { mutableStateOf(false) }
 
     val have = catalog.products.values.filter { it.stock == Stock.HAVE }.sortedBy { it.name }
     val toBuy = catalog.products.values.filter { it.unitsToBuy > 0 }.sortedBy { it.name }
-    fun matches(name: String) = query.isBlank() || name.contains(query.trim(), ignoreCase = true)
+    fun matches(name: String) = Search.matches(query, name)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color.White) {
         Column(Modifier.padding(horizontal = 16.dp).heightIn(min = 400.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -523,7 +533,20 @@ private fun AddFoodSheet(
                     Field("Quantidade (g)", grams, { grams = it }, keyboardType = KeyboardType.Decimal)
                     if (g != null) Text("${np.first}: ${preview(np.second, g)}", style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
                 }
-                PrimaryButton("Adicionar", { onAdd(DietItem(origin, id, np.first, g!!)) }, Modifier.fillMaxWidth(), enabled = g != null && g > 0)
+                PrimaryButton("Adicionar", {
+                    val item = DietItem(origin, id, np.first, g!!)
+                    onAdd(item)
+                    added = added + "${np.first} · ${fmt(g, 0)} g"
+                    listed = origin == ItemOrigin.INSA && catalog.toBuy(item) != null
+                    selected = null
+                    query = ""
+                }, Modifier.fillMaxWidth(), enabled = g != null && g > 0)
+            }
+            if (selected == null && added.isNotEmpty()) {
+                Text("Adicionado: ${added.last()}" + (if (added.size > 1) " (${added.size} no total)" else "") + if (listed) ". Está na lista de compras." else "",
+                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = Nd.GreenDark,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                SecondaryButton("Concluir", onDismiss, Modifier.fillMaxWidth())
             }
             Box(Modifier.padding(bottom = 24.dp))
         }

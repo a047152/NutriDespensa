@@ -1,5 +1,7 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.scaledWidth
+import pt.umaia.nutridespensa.domain.Search
 import pt.umaia.nutridespensa.ui.listItem
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.width
@@ -96,7 +98,7 @@ fun PantryScreen(
     var ranOut by remember { mutableStateOf<Product?>(null) }
     var deleting by remember { mutableStateOf<Product?>(null) }
     val filtered = products
-        .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) || (it.brand?.contains(query.trim(), true) ?: false) }
+        .filter { Search.matches(query, it.name, it.brand) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -110,7 +112,7 @@ fun PantryScreen(
                 leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) },
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
             )
-            Text("${products.size} ${if (products.size == 1) "produto" else "produtos"}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
+            Text((if (query.isBlank()) "" else "${filtered.size} de ") + "${products.size} ${if (products.size == 1) "produto" else "produtos"}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
                 items(filtered, key = { it.id }) { p ->
@@ -131,8 +133,8 @@ fun PantryScreen(
                             // Com 1 unidade o “−” fica apagado: para dizer que acabou há o carrinho.
                             RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.name}", enabled = p.quantity > 1) { onQuantity(p, -1) }
                             // Muda logo, sem animação: toca-se muitas vezes seguidas.
-                            Text("${p.quantity}", Modifier.width(24.dp), style = MaterialTheme.typography.titleSmall, color = Nd.Ink,
-                                textAlign = TextAlign.Center, maxLines = 1)
+                            Text("${p.quantity}", Modifier.width(scaledWidth(24)), style = MaterialTheme.typography.titleSmall, color = Nd.Ink,
+                                textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
                             RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.name}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
                             // Acabou: sai da despensa e vai para a lista de compras.
                             RowAction(R.drawable.ic_add_to_cart, "${p.name} acabou, adicionar à lista de compras") { ranOut = p }
@@ -172,7 +174,10 @@ fun PantryScreen(
         AlertDialog(
             onDismissRequest = { ranOut = null },
             title = { Text("“${p.name}” acabou?") },
-            text = { Text("Sai da despensa e passa para a lista de compras.") },
+            text = {
+                Text(if (p.extraToBuy > 0) "Sai da despensa. Na lista de compras ficam ${StockRules.ranOut(p).quantity}: ${p.quantity} da despensa e ${p.extraToBuy} que já lá ${if (p.extraToBuy == 1) "estava" else "estavam"}."
+                else "Sai da despensa e passa para a lista de compras.")
+            },
             confirmButton = { TextButton(onClick = { ranOut = null; onRanOut(p) }) { Text("Adicionar à lista") } },
             dismissButton = { TextButton(onClick = { ranOut = null }) { Text("Cancelar") } },
         )

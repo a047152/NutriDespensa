@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.ui
 
+import pt.umaia.nutridespensa.data.ItemOrigin
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -46,6 +47,8 @@ import pt.umaia.nutridespensa.domain.SuggestionEngine
 /** Produto em confirmação (ecrãs 06 → 07/07b). Nada disto vai para o Firestore sem o utilizador carregar em Guardar. */
 data class ProductDraft(
     val editingId: String? = null,
+    /** Id de um produto novo que tem de ser sempre o mesmo (tabela INSA). Null = um id qualquer. */
+    val newId: String? = null,
     val name: String = "",
     val brand: String? = null,
     val barcode: String? = null,
@@ -66,12 +69,42 @@ data class ProductDraft(
     /** Produto como estava antes de o ler outra vez, e para onde vai a nova unidade. */
     val repeatedOf: Product? = null,
     val addingTo: Stock = Stock.HAVE,
-    /** Campos marcados na leitura (não lidos ou suspeitos) que o utilizador ainda tem de confirmar. */
+    /** Campos marcados na leitura. Os que continuam por resolver estão em [openIssues]. */
     val issues: Map<Nutrient, FieldIssue> = emptyMap(),
+    /** Valores suspeitos em que o utilizador tocou em “Está certo”. */
     val confirmed: Set<Nutrient> = emptySet(),
+    /** Ao editar: valores já guardados, para um produto antigo não ficar preso por causa deles. */
+    val savedValues: Nutrients? = null,
     val perPortionWarning: Boolean = false,
     val readMillis: Long? = null,
     val engine: String? = null,
+)
+
+/** O que falta corrigir ou confirmar: valores não lidos no rótulo e valores suspeitos, lidos ou escritos à mão. */
+fun ProductDraft.openIssues(): Map<Nutrient, FieldIssue> = NutrientValidator.issues(values).filter { (n, issue) ->
+    // Num formulário à mão, um campo vazio só ainda não foi preenchido.
+    if (issue == FieldIssue.NOT_READ) n in issues else n !in confirmed
+}
+
+/** Embalagens em casa e por comprar, tal como se mostram ao editar. */
+val ProductDraft.unitsAtHome get() = if (stock == Stock.HAVE) quantity else 0
+val ProductDraft.unitsToBuy get() = if (stock == Stock.HAVE) extraToBuy else quantity
+
+fun ProductDraft.withUnits(have: Int, toBuy: Int): ProductDraft {
+    val u = StockRules.withUnits(have, toBuy)
+    return copy(stock = u.stock, quantity = u.quantity, extraToBuy = u.extraToBuy)
+}
+
+/** O utilizador mudou alguma coisa que se perde se sair sem guardar? Campos vazios contam como iguais. */
+fun ProductDraft.changedFrom(start: ProductDraft): Boolean {
+    fun ProductDraft.content() = listOf(name, brand.orEmpty(), values, packageAmount, packageUnit, stock, quantity, extraToBuy)
+    return content() != start.content()
+}
+
+/** Produto novo com os valores genéricos da tabela INSA. São de confiança: não se pede para os confirmar um a um. */
+fun GenericFood.toDraft(stock: Stock) = ProductDraft(
+    newId = FoodCatalog.insaProductId(id), name = name, values = per100, source = Source.INSA, stock = stock,
+    confirmed = NutrientValidator.issues(per100).keys,
 )
 
 /** Refaz as contas a partir do produto original: a nova unidade vai para “Tenho” ou para “Por comprar”. */
@@ -98,6 +131,9 @@ sealed interface Session {
     data class SignedIn(val user: FirebaseUser, val doc: UserDoc?) : Session
 }
 
+/** O que “Compras feitas” mudou: os produtos como estavam antes e os itens à mão que saíram da lista. */
+data class FinishedShopping(val message: String, val products: List<Product>, val manual: List<ManualShoppingItem>)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -109,7 +145,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     val generic: List<GenericFood> = GenericFoodTable.load(app)
-    private val genericById = generic.associateBy { it.id }
+    val genericById = generic.associateBy { it.id }
 
     val online: StateFlow<Boolean> = Connectivity.observe(app)
         .stateIn(viewModelScope, SharingStarted.Eagerly, Connectivity.isOnline(app))
@@ -183,15 +219,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pendingProfile = null
     }
 
-    fun setCloudConsent(on: Boolean) = repo?.setCloudConsent(on)
-
     // ---------------- Produto (06, 07, 08) ----------------
 
     private val _draft = MutableStateFlow(ProductDraft())
     val draft = _draft.asStateFlow()
 
+    /** Como o formulário estava ao abrir, para saber se há alterações por guardar. */
+    private var draftStart = ProductDraft()
+    private fun openDraft(d: ProductDraft) { draftStart = d; _draft.value = d }
+    fun draftChanged() = _draft.value.changedFrom(draftStart)
+
     fun startManual(stock: Stock, barcode: String? = null) {
-        _draft.value = ProductDraft(stock = stock, source = Source.MANUAL, barcode = barcode)
+        openDraft(ProductDraft(stock = stock, source = Source.MANUAL, barcode = barcode))
     }
 
     /**
@@ -201,26 +240,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startFromKnownBarcode(code: String, stock: Stock): Boolean {
         val p = products.value.firstOrNull { StockRules.sameBarcode(it.barcode, code) } ?: return false
         startEdit(p)
-        updateDraft { it.copy(repeatedOf = p).addAgainTo(stock) }
+        openDraft(_draft.value.copy(repeatedOf = p).addAgainTo(stock))
         return true
+    }
+
+    /** Se este alimento já for um produto, soma-lhe uma unidade em vez de criar outro igual. */
+    fun startFromGeneric(food: GenericFood, stock: Stock) {
+        val p = catalog.value.product(DietItem(ItemOrigin.INSA, food.id, food.name, 0.0))
+        if (p == null) { openDraft(food.toDraft(stock)); return }
+        startEdit(p)
+        openDraft(_draft.value.copy(repeatedOf = p).addAgainTo(stock))
     }
 
     fun startFromReading(values: Nutrients, source: Source, stock: Stock, perPortion: Boolean, millis: Long?, engine: String?,
                          name: String = "", brand: String? = null, barcode: String? = null, packageSize: PackageSize? = null) {
-        _draft.value = ProductDraft(
+        openDraft(ProductDraft(
             name = name, brand = brand, barcode = barcode, values = values, source = source, stock = stock,
             issues = NutrientValidator.issues(values), perPortionWarning = perPortion,
             readMillis = millis, engine = engine,
             packageAmount = packageSize?.amount, packageUnit = packageSize?.unit ?: "g", packageDetected = packageSize != null,
-        )
+        ))
     }
 
     fun startEdit(p: Product) {
-        _draft.value = ProductDraft(
+        openDraft(ProductDraft(
             editingId = p.id, name = p.name, brand = p.brand, barcode = p.barcode,
-            values = p.per100, source = p.source, stock = p.stock,
+            values = p.per100, savedValues = p.per100, source = p.source, stock = p.stock,
             packageAmount = p.packageAmount, packageUnit = p.packageUnit, quantity = p.quantity, extraToBuy = p.extraToBuy, inCart = p.inCart,
-        )
+        ))
     }
 
     fun updateDraft(f: (ProductDraft) -> ProductDraft) { _draft.value = f(_draft.value) }
@@ -229,7 +276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveDraft(): String? {
         val r = repo ?: return null
         val d = _draft.value
-        val id = d.editingId ?: r.newProductId()
+        val id = d.editingId ?: d.newId ?: r.newProductId()
         r.saveProduct(
             Product(
                 id = id, name = d.name.trim(), brand = d.brand?.trim()?.ifBlank { null }, barcode = d.barcode,
@@ -273,6 +320,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Ao apagar a ativa, fixa logo outra: sem isto a ativa passaria a ser sempre a última editada.
         if (activeDiet.value?.id == id) repo?.setActiveDiet(diets.value.firstOrNull { it.id != id }?.id)
         repo?.deleteDiet(id)
+    }
+
+    /** Anular: volta a gravar a dieta, e volta a ser a de hoje se já o era. */
+    fun restoreDiet(d: Diet, wasActive: Boolean) {
+        saveDiet(d)
+        if (wasActive) setActiveDiet(d.id)
     }
 
     fun addItem(diet: Diet, mealIdx: Int, item: DietItem) = saveDiet(
@@ -354,26 +407,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Lista de compras (13) ----------------
 
-    fun addShoppingItem(name: String) = repo?.addShoppingItem(name)
-    fun setInCart(p: Product, on: Boolean) = repo?.saveStock(p.copy(inCart = on))
+    fun setInCart(p: Product, on: Boolean) = saveListed(p.copy(inCart = on))
 
-    /** “Compras feitas”: os produtos marcados passam a “Tenho” e os itens à mão marcados saem da lista. Devolve a mensagem a mostrar. */
-    fun finishShopping(): String? {
+    /** “Já tenho”: passa da lista para a despensa. Devolve como anular. */
+    fun haveAtHome(p: Product): () -> Unit {
+        val existed = products.value.any { it.id == p.id }
+        saveListed(StockRules.bought(p))
+        return { if (existed) repo?.saveStock(p) else repo?.deleteProduct(p.id) }
+    }
+
+    /** Um alimento INSA só é gravado como produto quando se mexe nele na lista; os outros já existem. */
+    private fun saveListed(p: Product) {
+        if (products.value.any { it.id == p.id }) repo?.saveStock(p) else repo?.saveProduct(p)
+    }
+
+    /** “Compras feitas”: os produtos marcados passam a “Tenho” e os itens à mão marcados saem da lista. Devolve o que mudou, para se poder anular. */
+    fun finishShopping(): FinishedShopping? {
         val r = repo ?: return null
         val bought = StockRules.finishShopping(products.value)
+        val ids = bought.map { it.id }.toSet()
+        val before = products.value.filter { it.id in ids }
         val manual = manualShopping.value.filter { it.checked }
         bought.forEach(r::saveStock)
         manual.forEach { r.deleteShoppingItem(it.id) }
-        return MessageText.shoppingDone(bought.size, manual.size).ifEmpty { null }
+        val message = MessageText.shoppingDone(bought.size, manual.size).ifEmpty { return null }
+        return FinishedShopping(message, before, manual)
     }
 
-    /** Tira da lista. Se já houver em casa, o produto continua na despensa. */
-    fun removeFromList(p: Product) {
-        if (p.stock == Stock.HAVE) repo?.saveStock(p.copy(extraToBuy = 0, inCart = false)) else repo?.deleteProduct(p.id)
+    /** Anular “Compras feitas”: os produtos voltam à lista, ainda marcados. */
+    fun undoFinishShopping(f: FinishedShopping) {
+        val r = repo ?: return
+        f.products.forEach(r::saveStock)
+        f.manual.forEach(r::restoreShoppingItem)
+    }
+
+    /** Põe na lista produtos que já há em casa (id → embalagens a comprar), sem os tirar da despensa. Devolve a mensagem a mostrar. */
+    fun addFromPantry(units: Map<String, Int>): String? {
+        val r = repo ?: return null
+        val chosen = products.value.filter { it.id in units && it.stock == Stock.HAVE }
+        chosen.forEach { r.saveStock(StockRules.buyMore(it, units.getValue(it.id))) }
+        return if (chosen.isEmpty()) null else MessageText.addedToList(chosen)
+    }
+
+    /** Tira da lista. Se já houver em casa, o produto continua na despensa. Devolve como anular. */
+    fun removeFromList(p: Product): () -> Unit {
+        if (p.stock == Stock.HAVE) {
+            repo?.saveStock(p.copy(extraToBuy = 0, inCart = false))
+            return { repo?.saveStock(p) }
+        }
+        repo?.deleteProduct(p.id)
+        return { restoreProduct(p) }
     }
 
     fun setShoppingChecked(id: String, checked: Boolean) = repo?.setShoppingChecked(id, checked)
     fun deleteShoppingItem(id: String) = repo?.deleteShoppingItem(id)
+    fun restoreShoppingItem(m: ManualShoppingItem) = repo?.restoreShoppingItem(m)
 
     // ---------------- Sessão ----------------
 

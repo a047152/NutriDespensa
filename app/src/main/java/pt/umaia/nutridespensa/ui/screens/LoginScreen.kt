@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import com.google.firebase.FirebaseTooManyRequestsException
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.size
@@ -82,7 +83,7 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
     // default_web_client_id é gerado pelo plugin google-services a partir do google-services.json
     val webClientId = stringResource(R.string.default_web_client_id)
 
-    var email by remember { mutableStateOf(initialEmail) }
+    var email by rememberSaveable { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf("") }
     var emailError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
@@ -98,7 +99,8 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
             is FirebaseAuthUserCollisionException -> emailError = "Já existe uma conta com este e-mail. Entra com a palavra-passe."
             is FirebaseAuthInvalidUserException, is FirebaseAuthInvalidCredentialsException ->
                 passwordError = "E-mail ou palavra-passe errados."
-            else -> message = "Erro: ${e?.localizedMessage ?: "desconhecido"}"
+            is FirebaseTooManyRequestsException -> message = "Demasiadas tentativas. Espera uns minutos e tenta outra vez."
+            else -> message = "Não foi possível entrar. Tenta outra vez daqui a pouco."
         }
     }
 
@@ -128,13 +130,15 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
                         .addOnCompleteListener { t -> if (t.isSuccessful) loading = false else showError(t.exception) }
                 } else {
                     loading = false
-                    message = "Credencial inesperada: ${credential.type}"
+                    Log.w("NutriAuth", "credencial inesperada: ${credential.type}")
+                    message = "Não foi possível entrar com o Google. Tenta outra vez."
                 }
             } catch (_: GetCredentialCancellationException) {
                 loading = false
             } catch (e: GetCredentialException) {
                 loading = false
-                message = "Não foi possível entrar com o Google: ${e.localizedMessage}"
+                Log.w("NutriAuth", "google error", e)
+                message = "Não foi possível entrar com o Google. Vê se tens uma conta Google no telemóvel e tenta outra vez."
             }
         }
     }
@@ -148,7 +152,14 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
         auth.setLanguageCode("pt")
         auth.sendPasswordResetEmail(email.trim()).addOnCompleteListener { t ->
             if (t.isSuccessful) emailSent = true
-            else message = "Não foi possível enviar o e-mail: ${t.exception?.localizedMessage}"
+            else {
+                Log.w("NutriAuth", "reset error", t.exception)
+                message = when (t.exception) {
+                    is FirebaseNetworkException -> "Sem rede. Liga-te à internet para recuperar a palavra-passe."
+                    is FirebaseTooManyRequestsException -> "Demasiados pedidos. Espera uns minutos e tenta outra vez."
+                    else -> "Não foi possível enviar o e-mail. Tenta outra vez daqui a pouco."
+                }
+            }
         }
     }
 
@@ -157,7 +168,7 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(140.dp))
+            Image(painterResource(R.drawable.ic_logo), contentDescription = null, modifier = Modifier.size(136.dp))
             Text("NutriDespensa", style = MaterialTheme.typography.headlineMedium)
             Text("A tua despensa, as tuas metas", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
         }
@@ -170,7 +181,7 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
         )
         Field(
             label = "Palavra-passe", value = password, onValueChange = { password = it; passwordError = null },
-            password = true, error = passwordError,
+            password = true, error = passwordError, onDone = { if (!loading) withEmail() },
         )
         PrimaryButton("Entrar", onClick = { withEmail() }, enabled = !loading, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         SecondaryButton("Criar conta", onClick = { onRegister(email.trim()) }, enabled = !loading, modifier = Modifier.fillMaxWidth())

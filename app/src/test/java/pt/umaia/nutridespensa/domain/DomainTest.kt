@@ -1,5 +1,11 @@
 package pt.umaia.nutridespensa.domain
 
+import pt.umaia.nutridespensa.ui.toDraft
+import pt.umaia.nutridespensa.data.Totals
+import pt.umaia.nutridespensa.ui.openIssues
+import pt.umaia.nutridespensa.ui.withUnits
+import pt.umaia.nutridespensa.ui.changedFrom
+import pt.umaia.nutridespensa.ui.ProductDraft
 import pt.umaia.nutridespensa.ui.screens.nextDietName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -338,8 +344,8 @@ class StockRulesTest {
         assertEquals(product(Stock.HAVE, 2), StockRules.addAgain(product(Stock.TO_BUY, 2), Stock.HAVE).product)
     }
 
-    @Test fun runningOutKeepsWhatWasPlannedToBuy() {
-        assertEquals(product(Stock.TO_BUY, 3), StockRules.ranOut(product(Stock.HAVE, 1, extra = 3)))
+    @Test fun runningOutAddsTheUnitsAtHomeToTheList() {
+        assertEquals(product(Stock.TO_BUY, 4), StockRules.ranOut(product(Stock.HAVE, 1, extra = 3)))
         assertEquals(product(Stock.TO_BUY, 2), StockRules.ranOut(product(Stock.HAVE, 2)))
     }
 
@@ -369,6 +375,27 @@ class StockRulesTest {
         assertEquals(80.0, lines.getValue("missing").grams, 0.0)
         assertEquals(0.0, lines.getValue("more").grams, 0.0)
     }
+
+    @Test fun insaFoodsNotAtHomeGoToTheShoppingList() {
+        val rice = GenericFood("r", "Arroz", "Cereais", Nutrients(kcal = 130.0))
+        val generic = mapOf("r" to rice)
+        fun diet(name: String) = Diet(name, name, listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.INSA, "r", "Arroz", 80.0)))))
+        val diets = listOf(diet("A"), diet("B"))
+        val line = shoppingLines(diets, emptyMap(), generic).single()
+        assertEquals(160.0, line.grams, 0.0)
+        assertEquals(listOf("A", "B"), line.insaDiets)
+        assertEquals(listOf("Arroz"), FoodCatalog(emptyMap(), generic).missingNames(diets[0]))
+        // Comprado: sai da lista, e as sugestões não o tratam como um produto que acabou.
+        val bought = mapOf(line.product.id to StockRules.bought(line.product))
+        assertTrue(shoppingLines(diets, bought, generic).isEmpty())
+        assertTrue(FoodCatalog(bought, generic).missingNames(diets[0]).isEmpty())
+        assertFalse(FoodCatalog(emptyMap(), generic).isMissing(diets[0].allItems[0]))
+        // Marcado: há uma linha só. Um produto com o mesmo nome em casa também conta.
+        assertEquals(1, shoppingLines(diets, mapOf(line.product.id to line.product.copy(inCart = true)), generic).size)
+        assertTrue(shoppingLines(diets, mapOf("x" to product(Stock.HAVE, 1).copy(id = "x", name = "arroz")), generic).isEmpty())
+        // Sem a dieta, deixa de ser preciso.
+        assertTrue(shoppingLines(emptyList(), emptyMap(), generic).isEmpty())
+    }
 }
 
 class MessageTextTest {
@@ -387,6 +414,27 @@ class MessageTextTest {
         assertEquals("“Atum” removido da dieta", MessageText.removed("Atum"))
         assertEquals("2 produtos apagados", MessageText.deleted(listOf(product("Atum"), product("Arroz"))))
         assertEquals("“" + "a".repeat(39) + "…” apagado", MessageText.deleted(listOf(product("a".repeat(80)))))
+    }
+
+    @Test fun genericFoodBecomesOneProductKnownByTheDiets() {
+        val rice = GenericFood("r", "Arroz branco", "Cereais", Nutrients(130.0, 0.3, 0.1, 28.6, 0.1, 0.4, 2.5, 0.0))
+        val draft = rice.toDraft(Stock.HAVE)
+        assertEquals(emptyMap<Nutrient, FieldIssue>(), draft.openIssues())
+        assertEquals(FoodCatalog.insaProductId("r"), draft.newId)
+        val listed = FoodCatalog(emptyMap(), mapOf("r" to rice)).toBuy(DietItem(ItemOrigin.INSA, "r", rice.name, 100.0))!!
+        assertEquals(draft.newId, listed.id)
+        assertEquals(Source.INSA, listed.source)
+    }
+
+    @Test fun longFoodListsAreShortened() {
+        assertEquals("Atum, Arroz", MessageText.foodNames(listOf("Atum", "Arroz")))
+        assertEquals("a, b, c e mais 2", MessageText.foodNames(listOf("a", "b", "c", "d", "e")))
+        assertEquals("Arroz, cozido · Atum", MessageText.foodNames(listOf("Arroz, cozido", "Atum")))
+    }
+
+    @Test fun targetsHaveToMatchTheEnergy() {
+        assertEquals(2601.0, GoalCalculator.energyMismatch(2000.0, 150.0, 300.0, 89.0)!!, 0.0)
+        assertEquals(null, GoalCalculator.energyMismatch(2000.0, 100.0, 250.0, 67.0))
     }
 
     @Test fun shoppingDoneSeparatesProductsFromManualItems() {
@@ -475,6 +523,15 @@ class SubstituteTest {
         assertEquals(1, StockRules.changeQuantity(tuna, -1).quantity)
         assertEquals(StockRules.MAX, StockRules.changeQuantity(tuna.copy(quantity = StockRules.MAX), 1).quantity)
         assertEquals(3, StockRules.changeQuantity(tuna.copy(quantity = 1, extraToBuy = 3), 1).extraToBuy)
+    }
+
+    @Test fun `comprar mais da despensa nao tira o produto de casa`() {
+        val more = StockRules.buyMore(tuna.copy(stock = Stock.HAVE, quantity = 2), 3)
+        assertEquals(Stock.HAVE, more.stock)
+        assertEquals(2, more.quantity)
+        assertEquals(3, more.unitsToBuy)
+        // Depois de “Compras feitas” juntam-se às que já havia.
+        assertEquals(5, StockRules.finishShopping(listOf(more.copy(inCart = true))).single().quantity)
     }
 }
 
@@ -623,5 +680,47 @@ class SuggestionTextTest {
         // Trocar um alimento que acabou não corrige nenhum nutriente: destaca a energia.
         assertEquals("+12 kcal" to listOf("−1,5 g proteína"), suggestion("−1,5 g proteína, +12 kcal", "Não tens A").effectParts())
         assertEquals("nutrientes iguais" to emptyList<String>(), suggestion("nutrientes iguais", "Não tens A").effectParts())
+    }
+
+    @Test fun leavingTheFormOnlyAsksWhenSomethingChanged() {
+        val start = ProductDraft(name = "Atum", values = Nutrients(kcal = 100.0))
+        assertFalse(start.changedFrom(start))
+        assertFalse(start.copy(brand = "").changedFrom(start))
+        assertFalse(start.copy(confirmed = setOf(Nutrient.KCAL)).changedFrom(start))
+        assertTrue(start.copy(name = "Atum em azeite").changedFrom(start))
+        assertTrue(start.copy(values = Nutrients(kcal = 101.0)).changedFrom(start))
+        assertTrue(start.withUnits(2, 0).changedFrom(start))
+    }
+
+    @Test fun valuesTypedByHandAreCheckedToo() {
+        val empty = ProductDraft()
+        assertTrue(empty.openIssues().isEmpty())                                       // campos vazios não são avisos
+        val odd = empty.copy(values = Nutrients(fat = 1.0, saturates = 11.0))
+        assertEquals(setOf(Nutrient.SATURATES), odd.openIssues().keys)
+        assertEquals("Maior do que a gordura", NutrientValidator.reason(Nutrient.SATURATES, odd.values))
+        assertTrue(odd.copy(confirmed = setOf(Nutrient.SATURATES)).openIssues().isEmpty())
+        // Num rótulo, o que não foi lido continua por preencher.
+        val read = Nutrients(kcal = 97.0)
+        assertTrue(Nutrient.FAT in ProductDraft(values = read, issues = NutrientValidator.issues(read)).openIssues())
+    }
+
+    @Test fun searchIgnoresAccentsAndCase() {
+        assertTrue(Search.matches("pao", "Pão de forma"))
+        assertTrue(Search.matches(" PÃO ", "pao integral"))
+        assertTrue(Search.matches("", "Atum"))
+        assertTrue(Search.matches("marca", "Leite", "Marca Branca"))
+        assertFalse(Search.matches("atum", "Leite", null))
+    }
+
+    @Test fun comparisonSaysIfItGotCloserToTheGoal() {
+        val t = Targets(kcal = 2100.0, protein = 110.0, carbs = 250.0, fat = 70.0, fiber = 25.0, salt = 5.0)
+        fun check(n: Nutrient, v: Double) = Analyzer.analyze(Totals(mapOf(n to v)), t).first { it.nutrient == n }
+        fun improved(n: Nutrient, from: Double, to: Double) = Analyzer.improved(check(n, from), check(n, to))
+        assertEquals(true, improved(Nutrient.FIBER, 14.0, 22.0))
+        assertEquals(true, improved(Nutrient.FIBER, 14.0, 26.0))
+        assertEquals(false, improved(Nutrient.CARBS, 188.0, 163.0))
+        assertEquals(false, improved(Nutrient.PROTEIN, 124.0, 129.0))
+        assertEquals(null, improved(Nutrient.FAT, 69.0, 70.0))
+        assertEquals(null, improved(Nutrient.CARBS, 188.0, 188.2))
     }
 }

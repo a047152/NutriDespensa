@@ -1,5 +1,17 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,8 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,7 +56,6 @@ import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.SecondaryButton
 import pt.umaia.nutridespensa.ui.SectionLabel
 import pt.umaia.nutridespensa.ui.ThinBar
-import pt.umaia.nutridespensa.ui.TopAction
 import pt.umaia.nutridespensa.ui.WarnBox
 import pt.umaia.nutridespensa.ui.theme.Nd
 import pt.umaia.nutridespensa.ui.fmt
@@ -74,14 +83,14 @@ fun HomeScreen(
     diet: Diet?,
     targets: Targets,
     catalog: FoodCatalog,
-    onSettings: () -> Unit,
     onSuggestions: (Diet) -> Unit,
     onBuildDay: () -> Unit,
     onReadLabel: () -> Unit,
     onBarcode: () -> Unit,
+    onShoppingList: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Hoje") { TopAction("Definições", onClick = onSettings) }
+        AppTopBar("Hoje")
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -126,7 +135,7 @@ fun HomeScreen(
                     }
                 }
                 val missing = catalog.missingNames(diet)
-                MissingBox(missing)
+                MissingBox(missing, action = "Ver lista de compras", onClick = onShoppingList)
                 val alerts = checks.alerts()
                 if (alerts.isEmpty()) {
                     InfoBox { Text("Esta dieta cumpre as tuas metas.", color = Nd.GreenDark, fontWeight = FontWeight.SemiBold) }
@@ -137,7 +146,7 @@ fun HomeScreen(
                         alerts.forEach { Text(alertText(it), color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
-                if (alerts.isNotEmpty() || missing.isNotEmpty())
+                if (alerts.isNotEmpty() || diet.allItems.any(catalog::isMissing))
                     SecondaryButton("Ver sugestões", { onSuggestions(diet) }, Modifier.fillMaxWidth())
             }
             SectionLabel("Adicionar produto", Modifier.padding(top = 4.dp))
@@ -170,49 +179,46 @@ private fun SettingRow(title: String, subtitle: String? = null, trailing: String
     }
 }
 
-/** 05 Definições — conta, consentimento do modelo na nuvem, sincronização, limites, sair. */
+/** O que mais se procura nas Definições: maior e a verde, para se ver logo. */
+@Composable
+private fun ProfileCard(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.padding(vertical = 10.dp).fillMaxWidth().clip(shape).background(Nd.GreenSoft).border(1.dp, Nd.Green, shape)
+            .clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(Modifier.size(48.dp).background(Nd.Green, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text("Perfil e metas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Nd.GreenDark)
+            Text("Os teus dados, o objetivo e as metas diárias", style = MaterialTheme.typography.bodySmall, color = Nd.Text)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Nd.GreenDark)
+    }
+}
+
+/** 05 Definições — conta, sincronização, limites, sair. */
 @Composable
 fun SettingsScreen(
     email: String?,
-    cloudConsent: Boolean,
     lastSync: Long?,
     pendingWrites: Int,
-    onBack: () -> Unit,
     onEditProfile: () -> Unit,
-    onCloudConsent: (Boolean) -> Unit,
     onSignOut: () -> Unit,
 ) {
-    var confirmCloud by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Definições", onBack = onBack)
+        AppTopBar("Definições")
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SettingRow("Conta", email ?: "(sem e-mail)")
-            SettingRow("Perfil e metas", trailing = "›", onClick = onEditProfile)
-            InfoBox(Modifier.padding(vertical = 6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Leitura com modelo na nuvem", style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold, color = Nd.Ink, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = cloudConsent,
-                        onCheckedChange = { on -> if (on) confirmCloud = true else onCloudConsent(false) },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = Nd.Green,
-                            uncheckedTrackColor = Nd.Border, uncheckedThumbColor = Color.White, uncheckedBorderColor = Nd.Border,
-                        ),
-                    )
-                }
-                Text(
-                    (if (cloudConsent) "Ligado. " else "Desligado. ") +
-                        "Se ligares, as fotos de rótulos difíceis são enviadas a um serviço externo. Pedimos sempre antes de cada envio.",
-                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
-                )
-            }
+            ProfileCard(onEditProfile)
             SettingRow(
                 "Sincronização",
                 when {
@@ -225,23 +231,10 @@ fun SettingsScreen(
         }
         SecondaryButton(
             "Terminar sessão",
-            onClick = { if (pendingWrites > 0) confirmSignOut = true else onSignOut() },
+            onClick = { confirmSignOut = true },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
     }
-
-    if (confirmCloud) AlertDialog(
-        onDismissRequest = { confirmCloud = false },
-        title = { Text("Ligar a leitura na nuvem?") },
-        text = {
-            Text(
-                "Quando a leitura no telemóvel falhar, poderás enviar a foto do rótulo a um modelo multimodal externo. " +
-                    "A foto sai do telemóvel e é tratada por terceiros. Pedimos confirmação antes de cada envio e podes desligar a qualquer momento."
-            )
-        },
-        confirmButton = { TextButton(onClick = { confirmCloud = false; onCloudConsent(true) }) { Text("Ligar") } },
-        dismissButton = { TextButton(onClick = { confirmCloud = false }) { Text("Cancelar") } },
-    )
 
     if (showAbout) AlertDialog(
         onDismissRequest = { showAbout = false },
@@ -250,8 +243,8 @@ fun SettingsScreen(
             Text(
                 "Protótipo (MVP) para adultos saudáveis em Portugal. Dá informação geral sobre a dieta face às metas que definiste. " +
                     "Não é aconselhamento clínico e não se destina a pessoas com doenças, grávidas ou menores.\n\n" +
-                    "Fontes: rótulos confirmados por ti, Open Food Facts (código de barras) e uma tabela de alimentos genéricos " +
-                    "baseada na Tabela da Composição de Alimentos do INSA. Os valores lidos nunca são guardados sem a tua confirmação."
+                    "Fontes: rótulos confirmados por ti, Open Food Facts (código de barras) e, para os alimentos genéricos, " +
+                    "a Tabela da Composição de Alimentos do Instituto Nacional de Saúde Doutor Ricardo Jorge (INSA), v 7.1, 2026. Os valores lidos nunca são guardados sem a tua confirmação."
             )
         },
         confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Fechar") } },
@@ -259,9 +252,12 @@ fun SettingsScreen(
 
     if (confirmSignOut) AlertDialog(
         onDismissRequest = { confirmSignOut = false },
-        title = { Text("Há dados por sincronizar") },
-        text = { Text("Tens $pendingWrites alterações que ainda não chegaram ao servidor. Se terminares a sessão agora, podem perder-se.") },
-        confirmButton = { TextButton(onClick = { confirmSignOut = false; onSignOut() }) { Text("Terminar mesmo assim") } },
+        title = { Text(if (pendingWrites > 0) "Há dados por sincronizar" else "Terminar sessão?") },
+        text = {
+            Text(if (pendingWrites > 0) "Tens $pendingWrites ${if (pendingWrites == 1) "alteração que ainda não chegou" else "alterações que ainda não chegaram"} ao servidor. Se terminares a sessão agora, ${if (pendingWrites == 1) "pode perder-se" else "podem perder-se"}."
+            else "Os teus dados ficam guardados. Para voltares, tens de entrar outra vez.")
+        },
+        confirmButton = { TextButton(onClick = { confirmSignOut = false; onSignOut() }) { Text(if (pendingWrites > 0) "Terminar mesmo assim" else "Terminar", color = Nd.Orange) } },
         dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancelar") } },
     )
 }

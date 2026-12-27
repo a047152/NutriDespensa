@@ -132,14 +132,18 @@ data class UserDoc(
     val profile: Profile? = null,
     val goal: Goal? = null,
     val targets: Targets? = null,
-    val cloudConsent: Boolean = false,
     val activeDietId: String? = null,
 ) {
     val onboarded get() = profile != null && goal != null && targets != null
 }
 
-/** De onde vieram os valores: rótulo, Open Food Facts, escritos à mão ou modelo na nuvem. */
-enum class Source { LABEL, OFF, MANUAL, CLOUD }
+/** Como o produto foi adicionado: foto do rótulo, código de barras (Open Food Facts), à mão ou tabela INSA. */
+enum class Source(val addedText: String) {
+    LABEL("Adicionado pela foto do rótulo"),
+    OFF("Adicionado pelo código de barras"),
+    MANUAL("Adicionado à mão"),
+    INSA("Adicionado pela tabela INSA (valores genéricos)"),
+}
 
 enum class Stock(val label: String) { HAVE("Tenho"), TO_BUY("Por comprar") }
 

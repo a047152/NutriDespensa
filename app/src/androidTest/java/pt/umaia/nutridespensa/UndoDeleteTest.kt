@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa
 
+import androidx.test.platform.app.InstrumentationRegistry
+import pt.umaia.nutridespensa.data.Nutrient
+import pt.umaia.nutridespensa.data.GenericFoodTable
+import pt.umaia.nutridespensa.ui.MessageText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.mutableStateListOf
@@ -138,7 +142,7 @@ class UndoDeleteTest {
         rule.setContent {
             NutriDespensaTheme {
                 ShoppingScreen(emptyList(), emptyList(), listOf(ManualShoppingItem("m1", "Guardanapos", false)),
-                    onCheck = { _, _ -> }, onEdit = {}, onRemove = {}, onFinish = {}, onAddManual = {},
+                    onCheck = { _, _ -> }, onEdit = {}, onRemove = {}, onFinish = {}, onAddProduct = {},
                     onCheckManual = { _, _ -> }, onDeleteManual = { deleted += it.id })
             }
         }
@@ -174,5 +178,41 @@ class UndoDeleteTest {
         rule.onNodeWithText("Anular").performClick()
         rule.waitForIdle()
         assertEquals(setOf("Arroz", "Atum", "Massa"), products.map { it.name }.toSet())
+    }
+
+    @Test fun undoBringsBackEverythingThatLeftTheShoppingList() {
+        val listed = mutableStateListOf(*listOf("Arroz", "Atum", "Massa").map { product(it).copy(stock = Stock.TO_BUY) }.toTypedArray())
+        rule.setContent { NutriDespensaTheme {
+            val messages = rememberMessages()
+            Box {
+                ShoppingScreen(emptyList(), listed, emptyList(), { _, _ -> }, {}, { p ->
+                    listed.remove(p)
+                    messages.showLeftList(MessageText.removedFromList(p.name)) { listed.add(p) }
+                }, {}, {}, { _, _ -> }, {})
+                MessageHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp))
+            }
+        } }
+        fun remove(name: String) {
+            rule.onNodeWithContentDescription("Tirar $name da lista").performClick()
+            rule.onNodeWithText("Tirar").performClick()
+            rule.waitForIdle()
+        }
+        remove("Atum")
+        rule.onNodeWithText("“Atum” saiu da lista de compras").assertIsDisplayed()
+        remove("Arroz")
+        rule.onNodeWithText("2 produtos saíram da lista de compras").assertIsDisplayed()
+        rule.onNodeWithText("Anular").performClick()
+        rule.waitForIdle()
+        assertEquals(setOf("Arroz", "Atum", "Massa"), listed.map { it.name }.toSet())
+        // Os que já voltaram não contam para o próximo “Anular”.
+        remove("Massa")
+        rule.onNodeWithText("“Massa” saiu da lista de compras").assertIsDisplayed()
+    }
+
+    @Test fun genericTableIsTheOfficialOne() {
+        val foods = GenericFoodTable.load(InstrumentationRegistry.getInstrumentation().targetContext)
+        assertEquals(46, foods.map { it.id }.distinct().size)
+        assertEquals(Nutrients(97.0, 0.0, 0.1, 22.1, 17.5, 1.1, 1.4, 0.0), foods.single { it.id == "banana" }.per100)
+        assertEquals(emptyList<String>(), foods.filter { f -> Nutrient.entries.any { f.per100[it] == null } }.map { it.name })
     }
 }

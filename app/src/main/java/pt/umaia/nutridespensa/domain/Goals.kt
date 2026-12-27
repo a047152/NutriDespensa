@@ -46,6 +46,10 @@ object GoalCalculator {
         return Targets(kcal = kcal, protein = protein, carbs = carbs, fat = fat, fiber = 25.0, salt = 5.0)
     }
 
+    /** Energia que os gramas escritos dão, se se afastar mais de 10 % da meta de energia (null = batem certo). */
+    fun energyMismatch(kcal: Double, protein: Double, carbs: Double, fat: Double): Double? =
+        (protein * 4 + carbs * 4 + fat * 9).takeIf { kcal > 0 && kotlin.math.abs(it - kcal) > kcal * 0.10 }
+
     private fun roundTo(v: Double, step: Int) = (v / step).roundToInt() * step.toDouble()
 
     /** Intervalos "razoáveis" para avisar quando o utilizador edita uma meta (deixa guardar na mesma). */

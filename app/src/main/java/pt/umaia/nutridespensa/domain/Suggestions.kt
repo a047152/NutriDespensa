@@ -138,7 +138,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         val meal = diet.meals[mealIdx]
         val inMeal = meal.items.map { it.origin to it.refId }.toSet()
         return candidates()
-            .filter { it.priority != 1 && (it.origin to it.id) !in inMeal }
+            .filter { it.priority != 1 && (it.origin to it.id) !in inMeal && it.id != catalog.product(item)?.id }
             .filter { it.origin == ItemOrigin.PANTRY || item.origin == ItemOrigin.INSA || !Similarity.sameFood(item.name, it.name) }
             .mapNotNull { c -> Similarity.match(original, item.grams, c.per100)?.let { c to it } }
             .filter { it.second.difference <= Similarity.MAX_DIFFERENCE }
@@ -168,7 +168,8 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             val have = it.stock == Stock.HAVE
             Candidate(ItemOrigin.PANTRY, it.id, it.name, it.per100, if (have) "Da despensa" else "Por comprar", if (have) 0 else 1)
         }
-        val generic = catalog.generic.values.map {
+        // Um alimento INSA que já é um produto aparece só uma vez, como produto.
+        val generic = catalog.generic.values.filter { catalog.product(DietItem(ItemOrigin.INSA, it.id, it.name, 0.0)) == null }.map {
             Candidate(ItemOrigin.INSA, it.id, it.name, it.per100, "Tabela INSA", 2)
         }
         return pantry + generic
@@ -188,7 +189,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             val density = if (n == Nutrient.KCAL) per100 else per100 / maxOf(kcal, 1.0) * 100
             // Uma porção por dia, no total: o que a dieta já tem deste alimento também conta.
             val portion = maxPortion(c.per100)
-            val room = roundDown10(portion - diet.allItems.filter { it.origin == c.origin && it.refId == c.id }.sumOf { it.grams })
+            val room = roundDown10(portion - diet.allItems.filter { (it.origin == c.origin && it.refId == c.id) || catalog.product(it)?.id == c.id }.sumOf { it.grams })
             val min = minOf(MIN_G, portion)
             if (room < min) return@mapNotNull null
             val wanted = roundDown10(missing / per100 * 100).coerceIn(min, room)

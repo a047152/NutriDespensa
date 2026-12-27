@@ -1,5 +1,10 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -74,7 +79,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import pt.umaia.nutridespensa.R
-import pt.umaia.nutridespensa.data.ItemOrigin
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Stock
 import pt.umaia.nutridespensa.domain.Status
@@ -150,7 +154,7 @@ fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable 
     }
 }
 
-/** Ação em texto na barra superior (“Definições”, “Editar nome”, “1 de 2”). */
+/** Ação em texto na barra superior (“Editar nome”, “1 de 2”). */
 @Composable
 fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Label, onClick: (() -> Unit)? = null) {
     if (onClick == null) Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Muted, fontWeight = FontWeight.SemiBold,
@@ -184,7 +188,7 @@ fun OfflineBanner(pending: Int) {
 // ---------------------------------------------------------------- Botões
 
 /** Curva rápida no início: a resposta ao toque nota-se logo. */
-private val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+internal val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 /** Encolhe um pouco enquanto o dedo carrega. Desliga-se se o utilizador desativar as animações no Android. */
 @Composable
@@ -279,6 +283,8 @@ fun Field(
     warning: String? = null,
     error: String? = null,
     readOnly: Boolean = false,
+    /** Último campo de um formulário: a tecla final do teclado faz isto. */
+    onDone: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -307,7 +313,9 @@ fun Field(
             } else trailing,
             isError = error != null,
             visualTransformation = if (password && !showPassword) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType),
+            keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType,
+                imeAction = if (onDone != null) ImeAction.Done else ImeAction.Unspecified),
+            keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }),
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = Nd.Ink),
             shape = RoundedCornerShape(8.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -344,6 +352,10 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Largura para um número curto que cresce com a letra do telemóvel: com largura fixa, “12” aparecia como “1”. */
+@Composable
+fun scaledWidth(width: Int): Dp = with(LocalDensity.current) { width.sp.toDp() }
+
 /** Contador “−  2  +” para o número de embalagens. */
 @Composable
 fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange = 1..99) {
@@ -361,7 +373,7 @@ fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange = 1..99) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Step("−", "Menos uma unidade", value - 1)
         Text("$value", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, textAlign = TextAlign.Center,
-            modifier = Modifier.width(32.dp))
+            maxLines = 1, softWrap = false, modifier = Modifier.width(scaledWidth(32)))
         Step("+", "Mais uma unidade", value + 1)
     }
 }
@@ -385,14 +397,6 @@ fun SoftTag(text: String) = Tag(text, color = Nd.GreenDark, border = Nd.Border, 
 @Composable
 fun StockTag(stock: Stock) =
     if (stock == Stock.HAVE) Tag(stock.label) else Tag(stock.label, color = Nd.Orange, border = Nd.Orange)
-
-/** Só as exceções: o que vem da despensa é o normal e não leva etiqueta. */
-@Composable
-fun OriginTag(origin: ItemOrigin, stock: Stock?) = when {
-    origin == ItemOrigin.INSA -> Tag("INSA")
-    stock == Stock.TO_BUY -> Tag("Por comprar", color = Nd.Orange, border = Nd.Orange)
-    else -> Unit
-}
 
 // ---------------------------------------------------------------- Caixas
 

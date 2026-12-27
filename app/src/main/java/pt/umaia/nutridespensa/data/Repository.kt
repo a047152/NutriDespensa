@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.data
 
+import pt.umaia.nutridespensa.domain.FoodCatalog
 import android.util.Log
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -65,8 +66,6 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
         userRef.set(mapOf("goal" to goal.name, "targets" to targets.toMap()), SetOptions.merge())
     }
 
-    fun setCloudConsent(on: Boolean) = userRef.set(mapOf("cloudConsent" to on), SetOptions.merge())
-
     fun setActiveDiet(id: String?) = userRef.set(mapOf("activeDietId" to id), SetOptions.merge())
 
     private fun parseUser(s: DocumentSnapshot): UserDoc {
@@ -86,7 +85,6 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
             profile = profile,
             goal = (s.getString("goal"))?.let { runCatching { Goal.valueOf(it) }.getOrNull() },
             targets = Targets.fromMap(s.get("targets") as? Map<*, *>),
-            cloudConsent = s.getBoolean("cloudConsent") ?: false,
             activeDietId = s.getString("activeDietId"),
         )
     }
@@ -142,7 +140,9 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
             brand = s.getString("brand"),
             barcode = s.getString("barcode"),
             per100 = Nutrients.fromMap(s.get("per100") as? Map<*, *>),
-            source = runCatching { Source.valueOf(s.getString("source")!!) }.getOrDefault(Source.MANUAL),
+            source = runCatching { Source.valueOf(s.getString("source")!!) }.getOrDefault(Source.MANUAL)
+                // Os que a lista de compras criou a partir da tabela INSA ficavam gravados como “à mão”.
+                .let { if (it == Source.MANUAL && FoodCatalog.isInsaProduct(s.id)) Source.INSA else it },
             stock = runCatching { Stock.valueOf(s.getString("stock")!!) }.getOrDefault(Stock.HAVE),
             country = s.getString("country") ?: "PT",
             unit = s.getString("unit") ?: "100g",
@@ -229,12 +229,12 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
         awaitClose { reg.remove() }
     }
 
-    fun addShoppingItem(name: String) {
-        shopping.document().set(mapOf("name" to name, "checked" to false))
-    }
-
     fun setShoppingChecked(id: String, checked: Boolean) {
         shopping.document(id).update("checked", checked)
+    }
+
+    fun restoreShoppingItem(m: ManualShoppingItem) {
+        shopping.document(m.id).set(mapOf("name" to m.name, "checked" to m.checked))
     }
 
     fun deleteShoppingItem(id: String) {

@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import com.google.firebase.FirebaseTooManyRequestsException
 import android.content.Context
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +62,8 @@ fun createAccount(context: Context, email: String, password: String, onResult: (
                 is FirebaseAuthWeakPasswordException -> RegisterError(password = "Palavra-passe fraca. Escolhe outra.")
                 is FirebaseAuthInvalidCredentialsException -> RegisterError(email = "E-mail inválido.")
                 is FirebaseAuthUserCollisionException -> RegisterError(email = "Já existe uma conta com este e-mail. Volta atrás e entra.")
-                else -> RegisterError(general = "Não foi possível criar a conta: ${e?.localizedMessage ?: "erro desconhecido"}")
+                is FirebaseTooManyRequestsException -> RegisterError(general = "Demasiadas tentativas. Espera uns minutos e tenta outra vez.")
+                else -> RegisterError(general = "Não foi possível criar a conta. Tenta outra vez daqui a pouco.")
             }
         )
     }
@@ -121,7 +123,7 @@ fun RegisterScreen(
             )
             Field(
                 label = "Confirmar palavra-passe", value = confirm, onValueChange = { confirm = it; confirmError = null },
-                password = true, error = confirmError,
+                password = true, error = confirmError, onDone = { if (!loading) submit() },
                 modifier = Modifier.onLeave { if (confirm.isNotEmpty()) confirmError = AccountRules.confirmError(password, confirm) },
             )
             message?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }

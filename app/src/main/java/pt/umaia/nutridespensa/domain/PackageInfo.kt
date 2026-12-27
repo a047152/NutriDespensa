@@ -95,10 +95,21 @@ object StockRules {
     /** Botões “−” e “+” da despensa: mais ou menos uma embalagem, nunca abaixo de 1. */
     fun changeQuantity(p: Product, delta: Int): Product = p.copy(quantity = (p.quantity + delta).coerceIn(1, MAX))
 
-    /** Acabou em casa: passa a estar só por comprar. */
+    /** Botão do carrinho na despensa: passa a estar só por comprar. As unidades de casa juntam-se às que já estavam na lista. */
     fun ranOut(p: Product): Product =
         if (p.stock == Stock.TO_BUY) p
-        else p.copy(stock = Stock.TO_BUY, quantity = if (p.extraToBuy > 0) p.extraToBuy else p.quantity, extraToBuy = 0, inCart = false)
+        else p.copy(stock = Stock.TO_BUY, quantity = plus(p.quantity, p.extraToBuy), extraToBuy = 0, inCart = false)
+
+    /** Lista de compras, “Adicionar da despensa”: quer comprar mais, mas continua a tê-lo em casa. */
+    fun buyMore(p: Product, units: Int): Product =
+        if (p.stock == Stock.TO_BUY) p else p.copy(extraToBuy = units.coerceIn(1, MAX), inCart = false)
+
+    /** Editar produto: quantos há em casa e quantos faltam comprar. Se não houver nenhum em casa, fica só por comprar. */
+    fun withUnits(have: Int, toBuy: Int): Units =
+        if (have > 0) Units(Stock.HAVE, have.coerceAtMost(MAX), toBuy.coerceIn(0, MAX))
+        else Units(Stock.TO_BUY, toBuy.coerceIn(1, MAX), 0)
+
+    data class Units(val stock: Stock, val quantity: Int, val extraToBuy: Int)
 
     /** “Compras feitas”: só os produtos marcados na lista passam para a despensa. */
     fun finishShopping(products: List<Product>): List<Product> =

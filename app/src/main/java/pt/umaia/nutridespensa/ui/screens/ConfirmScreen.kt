@@ -1,7 +1,12 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import pt.umaia.nutridespensa.ui.InfoBox
 import pt.umaia.nutridespensa.ui.addAgainTo
+import pt.umaia.nutridespensa.ui.unitsAtHome
+import pt.umaia.nutridespensa.ui.unitsToBuy
+import pt.umaia.nutridespensa.ui.withUnits
+import pt.umaia.nutridespensa.domain.StockRules
 import pt.umaia.nutridespensa.domain.Measure
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -10,7 +15,6 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Box
 import pt.umaia.nutridespensa.ui.Field
 import pt.umaia.nutridespensa.ui.LinkButton
 import pt.umaia.nutridespensa.ui.Pill
@@ -44,7 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.delay
+import pt.umaia.nutridespensa.ui.openIssues
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,7 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import pt.umaia.nutridespensa.data.CloudLabelReader
 import pt.umaia.nutridespensa.data.Nutrient
 import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Stock
@@ -75,8 +81,6 @@ import pt.umaia.nutridespensa.ui.parseNum
 @Composable
 fun ConfirmScreen(
     draft: ProductDraft,
-    online: Boolean,
-    cloudConsent: Boolean,
     onChange: ((ProductDraft) -> ProductDraft) -> Unit,
     onBack: () -> Unit,
     onRetakePhoto: () -> Unit,
@@ -88,10 +92,10 @@ fun ConfirmScreen(
             Nutrient.entries.forEach { n -> put(n, draft.values[n]?.let { fmtInput(it) } ?: "") }
         }
     }
-    var packageText by remember(draft.editingId, draft.readMillis, draft.source) {
+    var packageText by rememberSaveable(draft.editingId, draft.readMillis, draft.source) {
         mutableStateOf(draft.packageAmount?.let { fmtInput(it / Measure.forAmount(it, draft.packageUnit).factor, 5) } ?: "")
     }
-    var measure by remember(draft.editingId, draft.readMillis, draft.source) {
+    var measure by rememberSaveable(draft.editingId, draft.readMillis, draft.source) {
         mutableStateOf(Measure.forAmount(draft.packageAmount, draft.packageUnit))
     }
     fun setPackage(text: String, m: Measure) = onChange {
@@ -100,19 +104,23 @@ fun ConfirmScreen(
     // O peso é opcional, mas se for escrito tem de ser um número válido.
     val packageInvalid = packageText.isNotBlank() && (parseNum(packageText) ?: 0.0) <= 0
     // “Falta o nome” só aparece depois de mexer no campo (o botão de guardar já o diz desde o início).
-    var nameTouched by remember { mutableStateOf(false) }
-    var portion by remember { mutableStateOf("") }
-    var cloudDialog by remember { mutableStateOf(false) }
-    var cloudMessage by remember { mutableStateOf<String?>(null) }
+    var nameTouched by rememberSaveable { mutableStateOf(false) }
+    var portion by rememberSaveable { mutableStateOf("") }
 
-    val pending = draft.issues.keys - draft.confirmed
+    // Escrito à mão ou lido, a verificação é a mesma. Ao editar, só trava o Guardar se os valores tiverem mudado.
+    val open = draft.openIssues()
+    val blocked = open.isNotEmpty() && draft.values != draft.savedValues
+    // Um aviso novo espera que se pare de escrever, para não piscar a meio de um número.
+    var settled by remember { mutableStateOf(open.keys) }
+    LaunchedEffect(open.keys) { delay(700); settled = open.keys }
+    val pending = open.filterKeys { it in settled }
     val missingRequired = NutrientValidator.required.filter { draft.values[it] == null }
-    val canSave = draft.name.isNotBlank() && pending.isEmpty() && missingRequired.isEmpty() && !packageInvalid
+    val canSave = draft.name.isNotBlank() && !blocked && missingRequired.isEmpty() && !packageInvalid
 
     fun setValue(n: Nutrient, text: String) {
         texts[n] = text
         val v = parseNum(text)
-        onChange { it.copy(values = it.values.with(n, v), confirmed = if (v != null) it.confirmed + n else it.confirmed - n) }
+        onChange { it.copy(values = it.values.with(n, v), confirmed = it.confirmed - n) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -121,6 +129,7 @@ fun ConfirmScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (draft.editingId != null) Text(draft.source.addedText, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             draft.repeatedNote?.let {
                 InfoBox {
                     Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = Nd.GreenDark)
@@ -130,7 +139,8 @@ fun ConfirmScreen(
                     }
                 }
             }
-            if (pending.isNotEmpty()) {
+            // Só para o que a leitura não apanhou bem; ao escrever à mão basta o aviso no campo.
+            if (draft.issues.keys.any { it in pending }) {
                 WarnBox {
                     WarnText(
                         "${pending.size} ${if (pending.size == 1) "campo por confirmar." else "campos por confirmar."}",
@@ -174,30 +184,24 @@ fun ConfirmScreen(
             }
             if (packageInvalid) Text("Escreve um peso válido ou deixa vazio.", style = MaterialTheme.typography.labelSmall, color = Nd.Orange)
             else if (draft.packageDetected) Text("Peso detetado. Confirma se está certo.", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (draft.stock == Stock.HAVE) "Quantos tens?" else "Quantos vais comprar?",
-                        style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
-                    draft.packageAmount?.let {
-                        Text("Total: ${fmtAmount(it * draft.quantity, draft.packageUnit)}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-                    }
+            if (draft.editingId != null) {
+                // Ao editar, as duas quantidades dizem tudo: com 0 em casa, o produto fica só na lista de compras.
+                Units("Quantos tens?", draft.unitsAtHome, draft, (if (draft.unitsToBuy > 0) 0 else 1)..StockRules.MAX) { n ->
+                    onChange { it.withUnits(n, it.unitsToBuy) }
                 }
-                Stepper(draft.quantity, { q -> onChange { it.copy(quantity = q) } })
-            }
-            // Um produto que já existe em casa também pode estar por comprar.
-            if (draft.stock == Stock.HAVE && (draft.editingId != null || draft.extraToBuy > 0)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Quantos queres comprar?", style = MaterialTheme.typography.bodyMedium, color = Nd.Ink, modifier = Modifier.weight(1f))
-                    Stepper(draft.extraToBuy, { q -> onChange { it.copy(extraToBuy = q) } }, range = 0..99)
+                Units("Quantos queres comprar?", draft.unitsToBuy, draft, (if (draft.unitsAtHome > 0) 0 else 1)..StockRules.MAX) { n ->
+                    onChange { it.withUnits(it.unitsAtHome, n) }
                 }
+            } else Units(if (draft.stock == Stock.HAVE) "Quantos tens?" else "Quantos vais comprar?", draft.quantity, draft, 1..StockRules.MAX) { n ->
+                onChange { it.copy(quantity = n) }
             }
 
             SectionLabel("Valores por 100 ${draft.packageUnit}", Modifier.padding(top = 4.dp))
-            // Grelha de 2 colunas, como no desenho.
-            Nutrient.entries.chunked(2).forEach { pair ->
+            // Pela ordem do rótulo, com os saturados ao lado da gordura e os açúcares ao lado dos carboidratos.
+            (listOf(listOf(Nutrient.KCAL)) + (Nutrient.entries - Nutrient.KCAL).chunked(2)).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     pair.forEach { n ->
-                        val issue = draft.issues[n]?.takeIf { n !in draft.confirmed }
+                        val issue = pending[n]
                         val optional = n !in NutrientValidator.required
                         Column(Modifier.weight(1f)) {
                             Field(
@@ -206,38 +210,27 @@ fun ConfirmScreen(
                                 onValueChange = { setValue(n, it) },
                                 suffix = n.unit,
                                 keyboardType = KeyboardType.Decimal,
-                                warning = issue?.label,
+                                warning = issue?.let { NutrientValidator.reason(n, draft.values) },
                             )
                             if (issue == FieldIssue.SUSPICIOUS) LinkButton("Está certo", { onChange { it.copy(confirmed = it.confirmed + n) } })
                         }
                     }
-                    if (pair.size == 1) Box(Modifier.weight(1f))
                 }
             }
 
-            // Num produto lido outra vez, esta escolha está no aviso do topo.
-            if (draft.repeatedOf == null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+            // Só num produto novo: ao editar bastam as duas quantidades.
+            if (draft.editingId == null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                 Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
-                Pill("Por comprar", draft.stock == Stock.TO_BUY) {
-                    // Deixa de haver em casa: as unidades passam a ser as que faltam comprar.
-                    onChange { it.copy(stock = Stock.TO_BUY, quantity = if (it.extraToBuy > 0) it.extraToBuy else it.quantity, extraToBuy = 0) }
-                }
+                Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
             }
 
-            if (draft.source == Source.LABEL && (pending.isNotEmpty() || draft.editingId == null)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton("Repetir foto", onRetakePhoto, Modifier.weight(1f))
-                    // Decisão 6: o botão só aparece com rede e com o consentimento ligado nas Definições.
-                    if (online && cloudConsent && pending.isNotEmpty()) {
-                        SecondaryButton("Tentar na nuvem", { cloudDialog = true }, Modifier.weight(1f))
-                    }
-                }
+            if (draft.source == Source.LABEL && draft.editingId == null) {
+                SecondaryButton("Repetir foto", onRetakePhoto, Modifier.fillMaxWidth())
             }
-            cloudMessage?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }
         }
 
         val label = when {
-            pending.isNotEmpty() -> "Guardar (falta confirmar ${pending.size})"
+            blocked && pending.isNotEmpty() -> "Guardar (falta confirmar ${pending.size})"
             missingRequired.isNotEmpty() -> "Guardar (faltam ${missingRequired.size} valores)"
             draft.name.isBlank() -> "Guardar (falta o nome)"
             packageInvalid -> "Guardar (corrige o peso)"
@@ -247,22 +240,31 @@ fun ConfirmScreen(
         }
         PrimaryButton(label, onSave, Modifier.fillMaxWidth().padding(16.dp), enabled = canSave)
     }
-
-    if (cloudDialog) AlertDialog(
-        onDismissRequest = { cloudDialog = false },
-        title = { Text("Enviar a foto para a nuvem?") },
-        text = { Text("A foto deste rótulo vai ser enviada a um modelo multimodal externo para ler os valores. Continuas a ter de os confirmar.") },
-        confirmButton = {
-            TextButton(onClick = {
-                cloudDialog = false
-                cloudMessage = if (!CloudLabelReader.isConfigured)
-                    "O modelo na nuvem ainda não está configurado nesta versão. Corrige os valores à mão ou repete a foto."
-                else null
-            }) { Text("Enviar") }
-        },
-        dismissButton = { TextButton(onClick = { cloudDialog = false }) { Text("Cancelar") } },
-    )
 }
+
+/** Pergunta com − e +, e o peso total quando se sabe o da embalagem. */
+@Composable
+private fun Units(question: String, units: Int, draft: ProductDraft, range: IntRange, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(question, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
+            draft.packageAmount?.takeIf { units > 0 }?.let {
+                Text("Total: ${fmtAmount(it * units, draft.packageUnit)}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            }
+        }
+        Stepper(units, onChange, range)
+    }
+}
+
+/** Aviso ao sair do formulário com alterações por guardar. */
+@Composable
+internal fun LeaveFormDialog(onStay: () -> Unit, onLeave: () -> Unit, text: String = "O que escreveste neste produto perde-se.") = AlertDialog(
+    onDismissRequest = onStay,
+    title = { Text("Sair sem guardar?") },
+    text = { Text(text) },
+    confirmButton = { TextButton(onClick = onLeave) { Text("Sair", color = Nd.Orange) } },
+    dismissButton = { TextButton(onClick = onStay) { Text("Continuar a editar") } },
+)
 
 /** Lista de medidas do peso da embalagem: g, kg, ml, L. */
 @OptIn(ExperimentalMaterial3Api::class)

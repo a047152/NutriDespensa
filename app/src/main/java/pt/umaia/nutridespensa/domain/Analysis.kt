@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.domain
 
+import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Diet
 import pt.umaia.nutridespensa.data.DietItem
 import pt.umaia.nutridespensa.data.GenericFood
@@ -24,18 +25,34 @@ class FoodCatalog(
 
     fun exists(item: DietItem) = per100(item) != null
 
+    /** O produto deste alimento. Para um alimento INSA, é o que se comprou a partir dele ou um com o mesmo nome. */
     fun product(item: DietItem): Product? =
-        if (item.origin == ItemOrigin.PANTRY) products[item.refId] else null
+        if (item.origin == ItemOrigin.PANTRY) products[item.refId]
+        else products[insaProductId(item.refId)] ?: generic[item.refId]?.let { g -> products.values.firstOrNull { Search.same(it.name, g.name) } }
 
-    /** Produto da dieta que não há em casa: acabou ou ainda está só por comprar. */
-    fun isMissing(item: DietItem) = product(item)?.stock == Stock.TO_BUY
+    /** Produto da despensa que acabou ou ainda está só por comprar. Os alimentos INSA não contam: são para comprar, não para trocar. */
+    fun isMissing(item: DietItem) = item.origin == ItemOrigin.PANTRY && product(item)?.stock == Stock.TO_BUY
+
+    /** O que falta comprar para este alimento, ou null se já houver em casa. Um alimento INSA nunca comprado vira um produto novo, ainda por gravar. */
+    fun toBuy(item: DietItem): Product? {
+        val p = product(item) ?: generic[item.refId]?.takeIf { item.origin == ItemOrigin.INSA }?.let {
+            Product(insaProductId(it.id), it.name, per100 = it.per100, source = Source.INSA, stock = Stock.TO_BUY)
+        }
+        return p?.takeIf { it.stock == Stock.TO_BUY }
+    }
 
     /** Nomes dos alimentos da dieta que não há em casa, sem repetir. */
-    fun missingNames(diet: Diet): List<String> = diet.allItems.filter(::isMissing).map { it.name }.distinct()
+    fun missingNames(diet: Diet): List<String> = diet.allItems.filter { toBuy(it) != null }.map { it.name }.distinct()
 
     fun totals(item: DietItem): Totals = per100(item)?.forGrams(item.grams) ?: Totals()
 
     fun totals(diet: Diet): Totals = diet.allItems.fold(Totals()) { acc, it -> acc + totals(it) }
+
+    companion object {
+        /** Sempre o mesmo id para o mesmo alimento, para não haver produtos repetidos. */
+        fun insaProductId(refId: String) = "insa-$refId"
+        fun isInsaProduct(id: String) = id.startsWith("insa-")
+    }
 }
 
 enum class Status(val label: String) { MISSING("Falta"), OK("OK"), EXCESS("Excede") }
@@ -116,6 +133,23 @@ object Analyzer {
             else -> Status.OK
         }
         return NutrientCheck(n, v, target, TargetKind.RANGE, status)
+    }
+
+    /**
+     * O que a troca fez a este nutriente: true = mais perto da meta, false = mais longe,
+     * null = sem diferença que importe (cumpre antes e depois, ou o valor é praticamente o mesmo).
+     */
+    fun improved(before: NutrientCheck, after: NutrientCheck): Boolean? {
+        fun distance(c: NutrientCheck) = when (c.kind) {
+            TargetKind.RANGE -> kotlin.math.abs(c.value - c.target)
+            TargetKind.MIN -> (c.target - c.value).coerceAtLeast(0.0)
+            TargetKind.MAX -> (c.value - c.target).coerceAtLeast(0.0)
+        }
+        if (before.status == Status.OK && after.status == Status.OK) return null
+        if (before.status != after.status && after.status == Status.OK) return true
+        if (before.status == Status.OK) return false
+        val change = distance(after) - distance(before)
+        return if (kotlin.math.abs(change) < 0.5) null else change < 0
     }
 
     /** Alimentos que mais contribuem para um nutriente (para o detalhe no ecrã 10). */

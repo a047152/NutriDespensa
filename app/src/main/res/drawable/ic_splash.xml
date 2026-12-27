@@ -1,0 +1,4 @@
+<!-- O ecrã de abertura do Android 12 tem 288 dp e corta em círculo; com esta margem a logo fica com 150 dp, inteira. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_logo"
+    android:inset="23.96%" />

@@ -1,5 +1,29 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.fmt
+import pt.umaia.nutridespensa.ui.Divider
+import pt.umaia.nutridespensa.domain.Search
+import pt.umaia.nutridespensa.data.GenericFood
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import pt.umaia.nutridespensa.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import pt.umaia.nutridespensa.ui.Field
 import pt.umaia.nutridespensa.domain.BarcodeValidator
 import androidx.compose.ui.text.input.KeyboardType
@@ -103,11 +127,13 @@ fun CaptureScreen(
     onLabelRead: (LabelReading, String?) -> Unit,
     onBarcodeFound: (barcode: String, found: OpenFoodFacts.Lookup.Found, millis: Long) -> Unit,
     onManual: (String?) -> Unit,
+    generic: List<GenericFood> = emptyList(),
+    onGeneric: (GenericFood) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf(initialMode) }
+    var mode by rememberSaveable { mutableStateOf(initialMode) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var offlineBarcode by remember { mutableStateOf(false) }
@@ -119,10 +145,13 @@ fun CaptureScreen(
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         hasPermission = it; askedOnce = true
     }
+    val haptics = LocalHapticFeedback.current
+    var light by remember { mutableStateOf(false) }
+    val hasLight = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) }
     LaunchedEffect(Unit) { if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA) }
 
     // Código que não deu resultado: fica guardado com o produto, para o reconhecer da próxima vez.
-    var pendingBarcode by remember { mutableStateOf<String?>(null) }
+    var pendingBarcode by rememberSaveable { mutableStateOf<String?>(null) }
     val currentOnKnown by rememberUpdatedState(onKnownBarcode)
     val currentOnLabel by rememberUpdatedState(onLabelRead)
     val currentOnBarcode by rememberUpdatedState(onBarcodeFound)
@@ -152,11 +181,17 @@ fun CaptureScreen(
     }
 
     val controller = remember { LifecycleCameraController(context) }
+    // Ao voltar das definições do Android, a câmara abre logo se a permissão já tiver sido dada.
+    LifecycleResumeEffect(Unit) {
+        hasPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose { if (light) { light = false; controller.enableTorch(false) } }
+    }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val handlingBarcode = remember { AtomicBoolean(false) }
     // Escrever o código à mão, quando a câmara não o consegue ler.
     var typing by remember { mutableStateOf(false) }
-    val currentTyping by rememberUpdatedState(typing)
+    var choosingGeneric by remember { mutableStateOf(false) }
+    val currentTyping by rememberUpdatedState(typing || choosingGeneric)
 
     /** Procura o código (lido pela câmara ou escrito à mão) no Open Food Facts. */
     fun lookupBarcode(code: String) {
@@ -202,7 +237,11 @@ fun CaptureScreen(
                 BarcodeReader.scanner.process(input)
                     .addOnSuccessListener { codes ->
                         val code = codes.firstOrNull()?.rawValue
-                        if (code != null && !currentTyping) lookupBarcode(code)
+                        if (code != null && !currentTyping && !handlingBarcode.get()) {
+                            // Sente-se que já leu e pode-se baixar o telemóvel. Só uma vez por código.
+                            if (code != pendingBarcode) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            lookupBarcode(code)
+                        }
                     }
                     .addOnCompleteListener { proxy.close() }
             }
@@ -223,7 +262,8 @@ fun CaptureScreen(
 
             override fun onError(exception: ImageCaptureException) {
                 busy = false
-                message = "Erro na câmara: ${exception.localizedMessage}"
+                Log.w("NutriOCR", "erro na câmara", exception)
+                message = "Não foi possível tirar a foto. Tenta outra vez."
             }
         })
     }
@@ -282,8 +322,14 @@ fun CaptureScreen(
                         modifier = Modifier.padding(10.dp),
                     )
                 }
-                if (busy) CircularProgressIndicator(color = Color.White)
-            } else {
+                if (hasLight) IconButton(
+                    onClick = { light = !light; controller.enableTorch(light) },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                ) {
+                    Icon(painterResource(if (light) R.drawable.ic_flash_on else R.drawable.ic_flash_off),
+                        contentDescription = if (light) "Desligar a luz" else "Ligar a luz", tint = Color.White)
+                }
+            } else if (!busy) {
                 Column(
                     Modifier.padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -298,6 +344,8 @@ fun CaptureScreen(
                     }, color = Color.White)
                 }
             }
+            // Por cima de tudo: também se vê com uma foto da galeria e sem acesso à câmara.
+            if (busy) BusyOverlay(if (mode == CaptureMode.BARCODE) "A procurar o produto…" else "A ler o rótulo…")
         }
 
         if (offlineBarcode) {
@@ -345,8 +393,49 @@ fun CaptureScreen(
                 enabled = !busy,
             )
         }
+        LinkButton("Usar valores genéricos (tabela INSA)", { choosingGeneric = true },
+            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp), enabled = !busy)
     }
+    if (choosingGeneric) GenericFoodSheet(generic, onDismiss = { choosingGeneric = false }) { choosingGeneric = false; onGeneric(it) }
     if (typing) BarcodeDialog(onDismiss = { typing = false }) { code -> typing = false; lookupBarcode(code) }
+}
+
+/** Diz o que a app está a fazer e segura os toques enquanto não acaba. */
+@Composable
+internal fun BusyOverlay(text: String) = Column(
+    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).pointerInput(Unit) { detectTapGestures { } }
+        .semantics { liveRegion = LiveRegionMode.Polite },
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+) {
+    CircularProgressIndicator(color = Color.White)
+    Text(text, color = Color.White, style = MaterialTheme.typography.titleSmall)
+}
+
+/** Escolher um alimento genérico da tabela INSA. Os valores ainda se confirmam no ecrã seguinte. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun GenericFoodSheet(foods: List<GenericFood>, onDismiss: () -> Unit, onPick: (GenericFood) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val rows = foods.filter { Search.matches(query, it.name) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Tabela INSA", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+            Text("Valores genéricos, para alimentos sem rótulo, como fruta ou legumes.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            Field(null, query, { query = it }, placeholder = "Pesquisar", leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) })
+            LazyColumn(Modifier.weight(1f, fill = false).heightIn(min = 240.dp, max = 420.dp)) {
+                items(rows, key = { it.id }) { f ->
+                    Column(Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 10.dp)) {
+                        Text(f.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                        Text("${f.per100.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    }
+                    Divider()
+                }
+                if (rows.isEmpty()) item {
+                    Text("Nada encontrado.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                }
+            }
+        }
+    }
 }
 
 /** Escrever à mão os números que estão por baixo das barras. */

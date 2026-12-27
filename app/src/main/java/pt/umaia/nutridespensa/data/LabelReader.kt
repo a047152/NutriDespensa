@@ -49,20 +49,3 @@ object BarcodeReader {
         )
     }
 }
-
-/**
- * Segunda opção: modelo multimodal na nuvem (decisão 6: fica na app por agora, em Definições
- * e no botão “Tentar na nuvem” do ecrã 07b; decidir mais tarde se fica funcional ou sai).
- *
- * Nesta versão não há nenhum serviço configurado: [isConfigured] é false e a app diz isso
- * ao utilizador em vez de enviar a imagem. Para ligar, implementar [read] com o serviço
- * escolhido, sem pôr chaves de API no código (usar um backend próprio).
- */
-object CloudLabelReader {
-    const val isConfigured = false
-
-    @Suppress("UNUSED_PARAMETER")
-    suspend fun read(image: InputImage): LabelReading {
-        throw UnsupportedOperationException("Modelo na nuvem não configurado nesta versão.")
-    }
-}

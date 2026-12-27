@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -69,7 +68,7 @@ object OpenFoodFacts {
         try {
             val code = conn.responseCode
             if (code == 404) return@withContext Lookup.NotFound
-            if (code !in 200..299) return@withContext Lookup.Error("Open Food Facts respondeu $code")
+            if (code !in 200..299) return@withContext Lookup.Error("O Open Food Facts não está a responder. Tenta outra vez ou lê o rótulo.")
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             parse(body)
         } catch (e: IOException) {
@@ -108,22 +107,22 @@ object OpenFoodFacts {
 object Connectivity {
     fun isOnline(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return cm.getNetworkCapabilities(cm.activeNetwork)?.hasInternet() ?: false
     }
+
+    private fun NetworkCapabilities.hasInternet() =
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
     fun observe(context: Context): Flow<Boolean> = callbackFlow {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { trySend(isOnline(context)) }
-            override fun onLost(network: Network) { trySend(isOnline(context)) }
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(isOnline(context)) }
+            // Usa só o que o Android manda no aviso: perguntar-lhe aqui dentro podia dar ainda o estado anterior.
+            override fun onLost(network: Network) { trySend(false) }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(caps.hasInternet()) }
         }
         trySend(isOnline(context))
-        cm.registerNetworkCallback(
-            NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb
-        )
+        // Rede ativa: ao passar de Wi-Fi para dados móveis não conta como perda.
+        cm.registerDefaultNetworkCallback(cb)
         awaitClose { cm.unregisterNetworkCallback(cb) }
     }.distinctUntilChanged()
 }

@@ -140,6 +140,19 @@ object NutrientValidator {
         Nutrient.SUGARS, Nutrient.PROTEIN, Nutrient.SALT,
     )
 
+    /** Porque é que o valor é suspeito, em poucas palavras, para caber por baixo do campo. */
+    fun reason(n: Nutrient, v: Nutrients): String {
+        val x = v[n] ?: return FieldIssue.NOT_READ.label
+        return when {
+            n != Nutrient.KCAL && x > 100 -> "Mais de 100 g em 100 g"
+            n == Nutrient.SATURATES && x > (v.fat ?: x) -> "Maior do que a gordura"
+            n == Nutrient.SUGARS && x > (v.carbs ?: x) -> "Maior do que os carboidratos"
+            n == Nutrient.KCAL -> "Não bate certo com o resto"
+            n == Nutrient.SALT -> FieldIssue.SUSPICIOUS.label
+            else -> "A soma passa de 100 g"
+        }
+    }
+
     fun issues(v: Nutrients): Map<Nutrient, FieldIssue> {
         val out = mutableMapOf<Nutrient, FieldIssue>()
         for (n in required) if (v[n] == null) out[n] = FieldIssue.NOT_READ

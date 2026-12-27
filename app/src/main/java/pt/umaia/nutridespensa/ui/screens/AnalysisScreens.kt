@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.MessageText
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
@@ -62,13 +66,13 @@ import pt.umaia.nutridespensa.ui.WarnText
 import pt.umaia.nutridespensa.ui.fmt
 import pt.umaia.nutridespensa.ui.fmtUnit
 
-/** Aviso com os alimentos da dieta que não há em casa. Com [onClick], leva às sugestões de substitutos. */
+/** Aviso com os alimentos da dieta que não há em casa. Com [onClick], tem um botão com o texto [action]. */
 @Composable
-fun MissingBox(names: List<String>, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun MissingBox(names: List<String>, modifier: Modifier = Modifier, action: String = "Ver substitutos", onClick: (() -> Unit)? = null) {
     if (names.isEmpty()) return
     WarnBox(modifier) {
-        WarnText("Não tens em casa:", names.joinToString(", ") + ".")
-        if (onClick != null) SecondaryButton("Ver substitutos", onClick, Modifier.fillMaxWidth().padding(top = 4.dp).background(Color.White, RoundedCornerShape(50)))
+        WarnText("Não tens em casa:", MessageText.foodNames(names) + ".")
+        if (onClick != null) SecondaryButton(action, onClick, Modifier.fillMaxWidth().padding(top = 4.dp).background(Color.White, RoundedCornerShape(50)))
     }
 }
 
@@ -154,6 +158,7 @@ fun SuggestionsScreen(
     onIgnore: (Suggestion) -> Unit,
     onCompare: () -> Unit,
     onOpenDay: () -> Unit,
+    onSave: () -> Unit = {},
 ) {
     val checks = Analyzer.analyze(catalog.totals(session.working), targets)
     var choosingMeal by remember { mutableStateOf<Suggestion?>(null) }
@@ -166,7 +171,7 @@ fun SuggestionsScreen(
             val alerts = checks.alerts()
             if (alerts.isNotEmpty()) Text(alerts.joinToString(" · ") { alertText(it) }, style = MaterialTheme.typography.bodySmall,
                 color = Nd.Muted)
-            if (session.hasChanges) Text("${session.changes.size} ${if (session.changes.size == 1) "alteração aplicada" else "alterações aplicadas"} (ainda não guardadas).",
+            if (session.hasChanges) Text("${session.changes.size} ${if (session.changes.size == 1) "alteração aplicada (ainda não guardada)" else "alterações aplicadas (ainda não guardadas)"}.",
                 color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall)
 
             if (suggestions.isEmpty()) {
@@ -186,7 +191,9 @@ fun SuggestionsScreen(
                     s.reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.Orange) }
                     Text(s.title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink, fontWeight = FontWeight.Bold)
                     val (main, rest) = s.effectParts()
-                    Text(main, style = MaterialTheme.typography.titleMedium, color = Nd.GreenDark)
+                    // Verde e grande só quando corrige uma meta; ao trocar o que acabou é apenas a diferença.
+                    if (s.reason == null) Text(main, style = MaterialTheme.typography.titleMedium, color = Nd.GreenDark)
+                    else Text(main, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
                     Text((listOf(s.originLabel) + rest).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         PrimaryButton("Aplicar", {
@@ -205,6 +212,8 @@ fun SuggestionsScreen(
             SecondaryButton("Comparar antes / depois", onCompare, Modifier.fillMaxWidth())
             Disclaimer()
         }
+        // Sempre à vista assim que há algo por guardar, sem obrigar a passar pela comparação.
+        if (session.hasChanges) PrimaryButton("Guardar dieta", onSave, Modifier.fillMaxWidth().padding(16.dp))
     }
     choosingMeal?.let { s ->
         MealDialog(s, onDismiss = { choosingMeal = null }) { choosingMeal = null; onApply(s.inMeal(it)) }
@@ -269,15 +278,20 @@ fun CompareScreen(
             }
             rows.forEach { n ->
                 val a = afterChecks[n]
-                val improved = a != null && a.status == Status.OK && beforeChecks[n]?.status != Status.OK
+                val b = beforeChecks[n]
+                val improved = if (showBefore && a != null && b != null) Analyzer.improved(b, a) else null
                 Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(n.label, Modifier.weight(1.2f), style = MaterialTheme.typography.bodyMedium, color = Nd.Text)
                     if (showBefore) Text("${fmtUnit(before[n], n.unit)} ${n.unit}", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     Text(
-                        "${fmtUnit(after[n], n.unit)} ${n.unit}" + if (improved) " ✓" else "",
+                        buildAnnotatedString {
+                            append("${fmtUnit(after[n], n.unit)} ${n.unit}")
+                            if (improved != null) withStyle(SpanStyle(color = if (improved) Nd.GreenDark else Nd.Orange, fontWeight = FontWeight.Normal,
+                                fontSize = MaterialTheme.typography.bodySmall.fontSize)) { append(if (improved) "  melhor" else "  pior") }
+                        },
                         Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                        color = if (a != null && a.status != Status.OK) Nd.Orange else if (improved) Nd.GreenDark else Nd.Ink,
+                        color = if (a != null && a.status != Status.OK) Nd.Orange else if (improved == true) Nd.GreenDark else Nd.Ink,
                     )
                 }
                 Divider()
@@ -293,11 +307,16 @@ fun CompareScreen(
         }
     }
 
+    // Os alimentos em falta, INSA incluídos, já estão na lista: só se propõe ir vê-la, e só quando falta algum.
+    val missing = catalog.missingNames(session.working)
     if (saved) AlertDialog(
         onDismissRequest = { saved = false; onDone() },
         title = { Text("Dieta guardada") },
-        text = { Text("Queres gerar a lista de compras com os produtos que ainda não tens?") },
-        confirmButton = { TextButton(onClick = { saved = false; onShoppingList() }) { Text("Gerar lista de compras") } },
-        dismissButton = { TextButton(onClick = { saved = false; onDone() }) { Text("Agora não") } },
+        text = { Text(if (missing.isEmpty()) "Tens em casa tudo o que esta dieta pede." else "Ainda não tens em casa: ${MessageText.foodNames(missing)}.") },
+        confirmButton = {
+            if (missing.isEmpty()) TextButton(onClick = { saved = false; onDone() }) { Text("OK") }
+            else TextButton(onClick = { saved = false; onShoppingList() }) { Text("Ver lista de compras") }
+        },
+        dismissButton = { if (missing.isNotEmpty()) TextButton(onClick = { saved = false; onDone() }) { Text("Agora não") } },
     )
 }
