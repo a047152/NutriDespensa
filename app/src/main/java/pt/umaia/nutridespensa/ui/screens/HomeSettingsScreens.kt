@@ -1,5 +1,19 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
+import pt.umaia.nutridespensa.ui.Field
+import pt.umaia.nutridespensa.ui.ErrorBox
+import pt.umaia.nutridespensa.ui.DangerButton
+import pt.umaia.nutridespensa.R
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.painter.Painter
+import pt.umaia.nutridespensa.ui.nb
+import pt.umaia.nutridespensa.ui.LinkButton
+import pt.umaia.nutridespensa.data.GenericFood
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
@@ -68,7 +82,7 @@ import pt.umaia.nutridespensa.ui.PT
 fun alertText(c: NutrientCheck): String {
     val name = c.nutrient.label.lowercase()
     val unit = c.nutrient.unit
-    val amount = fmt(kotlin.math.abs(c.gap), if (unit == "kcal" || kotlin.math.abs(c.gap) >= 10) 0 else 1)
+    val amount = fmt(c.shownGap, if (unit == "kcal" || c.shownGap >= 10) 0 else 1)
     return if (c.status == Status.MISSING) "Falta $name: $amount $unit"
     else "${c.nutrient.label} acima da meta: +$amount $unit"
 }
@@ -88,9 +102,15 @@ fun HomeScreen(
     onReadLabel: () -> Unit,
     onBarcode: () -> Unit,
     onShoppingList: () -> Unit = {},
+    onManual: () -> Unit = {},
+    generic: List<GenericFood> = emptyList(),
+    onGeneric: (GenericFood) -> Unit = {},
+    onChooseOther: (Diet) -> Unit = {},
 ) {
+    var otherWays by remember { mutableStateOf(false) }
+    var choosingGeneric by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Hoje")
+        AppTopBar("Início")
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -102,16 +122,20 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     PrimaryButton("Adicionar alimentos", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
                 } else InfoBox {
-                    Text("Ainda não montaste nenhuma dieta.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
-                    Text("Monta uma dieta com produtos da tua despensa e alimentos genéricos para veres como fica face às metas.",
+                    Text("Ainda não tens nenhuma dieta.", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                    Text("Cria uma dieta com produtos da tua despensa e alimentos genéricos para veres como fica face às metas.",
                         style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-                    PrimaryButton("Montar dieta", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
+                    PrimaryButton("Nova dieta", onBuildDay, Modifier.fillMaxWidth().padding(top = 4.dp))
                 }
             } else {
                 val totals = catalog.totals(diet)
                 val checks = Analyzer.analyze(totals, targets)
-                InfoBox {
-                    Text(diet.name, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+                InfoBox(onClick = onBuildDay) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(diet.name, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Nd.Label,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Abrir a dieta", tint = Nd.Muted, modifier = Modifier.size(20.dp))
+                    }
                     Text(
                         buildAnnotatedString {
                             withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Nd.Ink)) {
@@ -127,13 +151,14 @@ fun HomeScreen(
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         listOf(Nutrient.PROTEIN to targets.protein, Nutrient.CARBS to targets.carbs, Nutrient.FAT to targets.fat).forEach { (n, target) ->
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(n.label, style = MaterialTheme.typography.labelSmall, color = Nd.Label, maxLines = 1)
+                                FitText(n.label, Nd.Label)
                                 ThinBar(if (target <= 0) 0f else (totals[n] / target).toFloat(), barColor(checks, n))
-                                Text("${fmt(totals[n], 0)}/${fmt(target, 0)} g", style = MaterialTheme.typography.labelSmall, color = Nd.Muted, maxLines = 1)
+                                FitText("${fmt(totals[n], 0)}/${fmt(target, 0)} g", Nd.Muted)
                             }
                         }
                     }
                 }
+                NoValuesBox(catalog.withoutValues(diet)) { onChooseOther(diet) }
                 val missing = catalog.missingNames(diet)
                 MissingBox(missing, action = "Ver lista de compras", onClick = onShoppingList)
                 val alerts = checks.alerts()
@@ -143,25 +168,35 @@ fun HomeScreen(
                     WarnBox {
                         Text("${alerts.size} ${if (alerts.size == 1) "alerta" else "alertas"}",
                             fontWeight = FontWeight.Bold, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall)
-                        alerts.forEach { Text(alertText(it), color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
+                        alerts.forEach { Text(alertText(it).nb(), color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
                 if (alerts.isNotEmpty() || diet.allItems.any(catalog::isMissing))
-                    SecondaryButton("Ver sugestões", { onSuggestions(diet) }, Modifier.fillMaxWidth())
+                    PrimaryButton("Ver sugestões", { onSuggestions(diet) }, Modifier.fillMaxWidth())
             }
             SectionLabel("Adicionar produto", Modifier.padding(top = 4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton("Ler rótulo", onReadLabel, Modifier.weight(1f).heightIn(min = 54.dp))
                 SecondaryButton("Código de barras", onBarcode, Modifier.weight(1f).heightIn(min = 54.dp))
             }
-            Disclaimer(Modifier.padding(top = 8.dp))
+            LinkButton("Outras formas", { otherWays = true }, Modifier.align(Alignment.CenterHorizontally))
+            Disclaimer()
         }
     }
+    if (otherWays) OtherWaysSheet(onDismiss = { otherWays = false }, onManual = { otherWays = false; onManual() },
+        onGeneric = { otherWays = false; choosingGeneric = true })
+    if (choosingGeneric) GenericFoodSheet(generic, onDismiss = { choosingGeneric = false },
+        onManual = { choosingGeneric = false; onManual() }) { choosingGeneric = false; onGeneric(it) }
 }
+
+/** Uma linha só: com letra grande encolhe em vez de perder a última letra. */
+@Composable
+private fun FitText(text: String, color: Color) = Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
+    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = MaterialTheme.typography.labelSmall.fontSize, stepSize = 0.5.sp))
 
 /** Linha de definições: título e texto secundário, com linha por baixo. */
 @Composable
-private fun SettingRow(title: String, subtitle: String? = null, trailing: String? = null, onClick: (() -> Unit)? = null) {
+private fun SettingRow(title: String, subtitle: String? = null, onClick: (() -> Unit)? = null) {
     Column {
         Row(
             Modifier.fillMaxWidth()
@@ -173,7 +208,8 @@ private fun SettingRow(title: String, subtitle: String? = null, trailing: String
                 Text(title, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
                 if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             }
-            if (trailing != null) Text(trailing, color = Nd.Muted)
+            // Só as linhas que abrem alguma coisa têm seta.
+            if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Nd.Muted)
         }
         Divider()
     }
@@ -181,19 +217,19 @@ private fun SettingRow(title: String, subtitle: String? = null, trailing: String
 
 /** O que mais se procura nas Definições: maior e a verde, para se ver logo. */
 @Composable
-private fun ProfileCard(onClick: () -> Unit) {
+private fun MainCard(icon: Painter, title: String, text: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.padding(vertical = 10.dp).fillMaxWidth().clip(shape).background(Nd.GreenSoft).border(1.dp, Nd.Green, shape)
+        Modifier.fillMaxWidth().clip(shape).background(Nd.GreenSoft).border(1.dp, Nd.Green, shape)
             .clickable(role = Role.Button, onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(Modifier.size(48.dp).background(Nd.Green, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text("Perfil e metas", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Nd.GreenDark)
-            Text("Os teus dados, o objetivo e as metas diárias", style = MaterialTheme.typography.bodySmall, color = Nd.Text)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Nd.GreenDark)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = Nd.Text)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Nd.GreenDark)
     }
@@ -207,7 +243,15 @@ fun SettingsScreen(
     pendingWrites: Int,
     onEditProfile: () -> Unit,
     onSignOut: () -> Unit,
+    onEditGoals: () -> Unit = {},
+    online: Boolean = true,
+    /** A conta tem palavra-passe? Se não, confirma-se com o Google. */
+    usesPassword: Boolean = true,
+    onDeleteAccount: (password: String?) -> Unit = {},
 ) {
+    var deletingAccount by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
+    var showData by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
 
@@ -217,8 +261,11 @@ fun SettingsScreen(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SettingRow("Conta", email ?: "(sem e-mail)")
-            ProfileCard(onEditProfile)
+            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                MainCard(rememberVectorPainter(Icons.Filled.Person), "Perfil", "Idade, altura, peso e atividade", onEditProfile)
+                MainCard(painterResource(R.drawable.ic_flag), "Metas", "Objetivo e metas diárias", onEditGoals)
+            }
+            SettingRow("Conta", email ?: "(sem e-mail)", onClick = { showAccount = true })
             SettingRow(
                 "Sincronização",
                 when {
@@ -227,6 +274,7 @@ fun SettingsScreen(
                     else -> "A aguardar o servidor"
                 },
             )
+            SettingRow("Os teus dados", "O que fica guardado e para quê", onClick = { showData = true })
             SettingRow("Sobre e limites da app", "Não é aconselhamento clínico", onClick = { showAbout = true })
         }
         SecondaryButton(
@@ -236,12 +284,43 @@ fun SettingsScreen(
         )
     }
 
+    if (showAccount) AlertDialog(
+        onDismissRequest = { showAccount = false },
+        title = { Text("Conta") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(email ?: "(sem e-mail)", color = Nd.Ink)
+                Text(if (usesPassword) "Entras com e-mail e palavra-passe." else "Entras com a conta Google.", style = MaterialTheme.typography.bodySmall)
+                LinkButton("Apagar conta", { showAccount = false; deletingAccount = true }, color = Nd.Red, contentPadding = PaddingValues(vertical = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { showAccount = false }) { Text("Fechar") } },
+    )
+
+    if (showData) AlertDialog(
+        onDismissRequest = { showData = false },
+        title = { Text("Os teus dados") },
+        text = {
+            Text(
+                "Ficam guardados na tua conta, na internet (Firebase, da Google): o e-mail, o perfil, as metas, a despensa, as dietas e a lista de compras. " +
+                    "Outros utilizadores da app não os podem ver.\n\n" +
+                    "A idade, o sexo, a altura, o peso e a atividade servem só para calcular as metas.\n\n" +
+                    "As fotos dos rótulos são lidas no telemóvel e a app não as guarda. Os códigos de barras são procurados no Open Food Facts.\n\n" +
+                    "Para apagar tudo, abre “Conta” e toca em “Apagar conta”.",
+                Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = { TextButton(onClick = { showData = false }) { Text("Fechar") } },
+    )
+
+    if (deletingAccount) DeleteAccountDialog(online, usesPassword, onDismiss = { deletingAccount = false }) { deletingAccount = false; onDeleteAccount(it) }
+
     if (showAbout) AlertDialog(
         onDismissRequest = { showAbout = false },
         title = { Text("Sobre a NutriDespensa") },
         text = {
             Text(
-                "Protótipo (MVP) para adultos saudáveis em Portugal. Dá informação geral sobre a dieta face às metas que definiste. " +
+                "App para adultos saudáveis em Portugal, feita num projeto académico. Dá informação geral sobre a dieta face às metas que definiste. " +
                     "Não é aconselhamento clínico e não se destina a pessoas com doenças, grávidas ou menores.\n\n" +
                     "Fontes: rótulos confirmados por ti, Open Food Facts (código de barras) e, para os alimentos genéricos, " +
                     "a Tabela da Composição de Alimentos do Instituto Nacional de Saúde Doutor Ricardo Jorge (INSA), v 7.1, 2026. Os valores lidos nunca são guardados sem a tua confirmação."
@@ -257,8 +336,33 @@ fun SettingsScreen(
             Text(if (pendingWrites > 0) "Tens $pendingWrites ${if (pendingWrites == 1) "alteração que ainda não chegou" else "alterações que ainda não chegaram"} ao servidor. Se terminares a sessão agora, ${if (pendingWrites == 1) "pode perder-se" else "podem perder-se"}."
             else "Os teus dados ficam guardados. Para voltares, tens de entrar outra vez.")
         },
-        confirmButton = { TextButton(onClick = { confirmSignOut = false; onSignOut() }) { Text(if (pendingWrites > 0) "Terminar mesmo assim" else "Terminar", color = Nd.Orange) } },
+        confirmButton = {
+            val leave = { confirmSignOut = false; onSignOut() }
+            if (pendingWrites > 0) DangerButton("Terminar mesmo assim", leave) else TextButton(onClick = leave) { Text("Terminar") }
+        },
         dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancelar") } },
+    )
+}
+
+/** Apagar a conta não se pode anular: explica o que se perde e confirma quem é. */
+@Composable
+private fun DeleteAccountDialog(online: Boolean, usesPassword: Boolean, onDismiss: () -> Unit, onConfirm: (password: String?) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    val ready = online && (!usesPassword || password.isNotEmpty())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Apagar a conta?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("São apagados para sempre a conta, o perfil, as metas, a despensa, as dietas e a lista de compras. Não se pode anular.")
+                if (!online) ErrorBox("É preciso rede para apagar a conta.")
+                else if (usesPassword) Field("Escreve a palavra-passe para confirmar", password, { password = it }, password = true,
+                    autofill = ContentType.Password, onDone = { if (ready) onConfirm(password) })
+                else Text("A seguir, escolhe a tua conta Google para confirmar.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            }
+        },
+        confirmButton = { DangerButton("Apagar para sempre", { onConfirm(password.takeIf { usesPassword }) }, enabled = ready) },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 

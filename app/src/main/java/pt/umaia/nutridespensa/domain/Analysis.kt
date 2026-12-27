@@ -25,13 +25,16 @@ class FoodCatalog(
 
     fun exists(item: DietItem) = per100(item) != null
 
+    /** “ml” para produtos líquidos e “g” para tudo o resto. A tabela INSA é sempre por 100 g. */
+    fun unit(item: DietItem): String = (if (item.origin == ItemOrigin.PANTRY) products[item.refId]?.packageUnit else null) ?: "g"
+
     /** O produto deste alimento. Para um alimento INSA, é o que se comprou a partir dele ou um com o mesmo nome. */
     fun product(item: DietItem): Product? =
         if (item.origin == ItemOrigin.PANTRY) products[item.refId]
         else products[insaProductId(item.refId)] ?: generic[item.refId]?.let { g -> products.values.firstOrNull { Search.same(it.name, g.name) } }
 
-    /** Produto da despensa que acabou ou ainda está só por comprar. Os alimentos INSA não contam: são para comprar, não para trocar. */
-    fun isMissing(item: DietItem) = item.origin == ItemOrigin.PANTRY && product(item)?.stock == Stock.TO_BUY
+    /** Alimento que não há em casa: produto que acabou ou está por comprar, ou alimento INSA que nunca se comprou. */
+    fun isMissing(item: DietItem) = toBuy(item) != null
 
     /** O que falta comprar para este alimento, ou null se já houver em casa. Um alimento INSA nunca comprado vira um produto novo, ainda por gravar. */
     fun toBuy(item: DietItem): Product? {
@@ -43,6 +46,9 @@ class FoodCatalog(
 
     /** Nomes dos alimentos da dieta que não há em casa, sem repetir. */
     fun missingNames(diet: Diet): List<String> = diet.allItems.filter { toBuy(it) != null }.map { it.name }.distinct()
+
+    /** Alimentos da dieta cujo produto foi apagado: não têm valores e por isso não entram nas contas. */
+    fun withoutValues(diet: Diet): List<String> = diet.allItems.filterNot(::exists).map { it.name }.distinct()
 
     fun totals(item: DietItem): Totals = per100(item)?.forGrams(item.grams) ?: Totals()
 
@@ -68,6 +74,8 @@ data class NutrientCheck(
 ) {
     /** Quanto falta (positivo) ou excede (negativo) em relação à meta. */
     val gap get() = target - value
+    /** A mesma diferença, sem sinal e a bater certo com os números que se veem: 3 050 − 403 é 2 647, não 2 648. */
+    val shownGap get() = kotlin.math.abs(Analyzer.over(value, target))
     /** Muito acima da meta. A energia e a fibra não têm este aviso. */
     val muchExcess get() = status == Status.EXCESS && when (nutrient) {
         Nutrient.KCAL, Nutrient.FIBER -> false

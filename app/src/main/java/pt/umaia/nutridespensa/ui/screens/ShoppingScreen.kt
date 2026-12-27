@@ -1,5 +1,23 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.LinkButton
+import kotlinx.coroutines.delay
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.runtime.LaunchedEffect
+import pt.umaia.nutridespensa.domain.StockRules
+import pt.umaia.nutridespensa.ui.SectionLabel
+import pt.umaia.nutridespensa.ui.QuantityDialog
+import pt.umaia.nutridespensa.ui.DangerButton
+import pt.umaia.nutridespensa.ui.SearchField
+import pt.umaia.nutridespensa.ui.nb
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.layout.Box
 import pt.umaia.nutridespensa.domain.FoodCatalog
 import pt.umaia.nutridespensa.data.GenericFood
 import pt.umaia.nutridespensa.domain.Search
@@ -77,14 +95,19 @@ data class ShoppingLine(
 
 /** De um alimento INSA ainda sem embalagem só se sabe o que as dietas pedem: “1 unidade” não dizia nada. */
 private fun ShoppingLine.amountText(): String =
-    if (insaDiets.isNotEmpty() && product.quantity == 1 && product.packageAmount == null) "${fmt(grams, 0)} g" else toBuyText(product)
+    if (insaDiets.isNotEmpty() && product.quantity == 1 && product.packageAmount == null) "${fmt(grams, 0)} g".nb() else toBuyText(product)
 
 private fun ShoppingLine.subtitle(): String {
-    val asked = if (grams > 0) "as dietas pedem ${fmt(grams, 0)} g" + (if (diets > 1) " ($diets dietas)" else "") else ""
-    if (insaDiets.isNotEmpty() && product.quantity == 1 && product.packageAmount == null) return asked.replaceFirstChar { it.uppercase() }
-    return toBuyText(product) + (if (asked.isEmpty()) "" else " · $asked") +
-        (if (product.stock == Stock.HAVE) " · já tens ${product.quantity} em casa" else "")
+    // Os alimentos INSA são sempre em gramas; os outros, na medida da embalagem.
+    val unit = if (insaDiets.isNotEmpty()) "g" else product.packageUnit
+    val asked = if (grams <= 0) "" else if (diets > 1) "as dietas pedem ${fmt(grams, 0)} $unit ($diets dietas)" else "a dieta pede ${fmt(grams, 0)} $unit"
+    return listOfNotNull(asked.ifEmpty { null }, if (product.stock == Stock.HAVE) "já tens ${product.quantity} em casa" else null)
+        .joinToString(" · ").replaceFirstChar { it.uppercase() }.nb()
 }
+
+/** O que se lê na quantidade, que se pode tocar para mudar. De um alimento INSA que ninguém contou ainda não há número a mostrar. */
+private fun ShoppingLine.unitsText(): String =
+    if (insaDiets.isNotEmpty() && product.quantity == 1 && product.packageAmount == null) "Escolher quantidade" else toBuyText(product)
 
 /**
  * Todos os produtos “Por comprar”, incluindo os que já há em casa mas se quer comprar mais.
@@ -112,8 +135,14 @@ fun shoppingLines(diets: List<Diet>, products: Map<String, Product>, generic: Ma
     }
     return (fromInsa + products).values.filter { it.unitsToBuy > 0 }
         .map { ShoppingLine(it, grams[it.id] ?: 0.0, dietCount[it.id] ?: 0, insaDiets[it.id].orEmpty()) }
-        .sortedBy { it.product.name.lowercase() }
+        .sortedBy { Search.sortKey(it.product.name) }
 }
+
+/** Tempo que um item marcado espera antes de mudar de lugar, para a linha seguinte não vir parar debaixo do dedo. */
+const val MOVE_DELAY_MILLIS = 600L
+
+/** Com mais itens do que isto, os botões do fim da lista ficam longe: há também um em cima. */
+private const val LONG_LIST = 5
 
 /** 13 Lista de compras — produtos “Por comprar”. Os itens à mão (só com nome) já não se criam, mas os antigos continuam a aparecer. */
 @Composable
@@ -131,18 +160,22 @@ fun ShoppingScreen(
     onAddFromPantry: (Map<String, Int>) -> Unit = {},
     generic: Map<String, GenericFood> = emptyMap(),
     onHaveAtHome: (Product) -> Unit = {},
+    onUnits: (Product, Int) -> Unit = { _, _ -> },
 ) {
+    var counting by remember { mutableStateOf<Product?>(null) }
     val context = LocalContext.current
     val byId = products.associateBy { it.id }
     val lines = shoppingLines(diets, byId, generic)
     var removing by remember { mutableStateOf<Product?>(null) }
     var deletingManual by remember { mutableStateOf<ManualShoppingItem?>(null) }
     var fromPantry by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
     val total = lines.size + manual.size
     val checkedCount = lines.count { it.product.inCart } + manual.count { it.checked }
 
     @Composable
-    fun Line(modifier: Modifier, checked: Boolean, onCheck: ((Boolean) -> Unit)?, title: String, subtitle: String, trailing: @Composable () -> Unit = {}) {
+    fun Line(modifier: Modifier, checked: Boolean, onCheck: ((Boolean) -> Unit)?, title: String, subtitle: String,
+        units: String? = null, onUnits: () -> Unit = {}, trailing: @Composable () -> Unit = {}) {
         Column(modifier) {
             Row(
                 Modifier.fillMaxWidth().then(if (onCheck != null) Modifier.clickable { onCheck(!checked) } else Modifier)
@@ -154,13 +187,22 @@ fun ShoppingScreen(
                     colors = CheckboxDefaults.colors(checkedColor = Nd.Green, uncheckedColor = Nd.Label),
                 )
                 // Espaço próprio, para um nome de duas linhas não ficar colado às divisórias.
-                Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Column(Modifier.weight(1f).padding(top = 8.dp, bottom = if (units == null || subtitle.isNotEmpty()) 8.dp else 0.dp)) {
                     Text(
-                        title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                        title.nb(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                         color = if (checked) Nd.Muted else Nd.Ink,
                         textDecoration = if (checked) TextDecoration.LineThrough else null,
                     )
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    // Muda a quantidade sem abrir o formulário.
+                    if (units != null) Box(
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Mudar a quantidade", role = Role.Button, onClick = onUnits)
+                            .heightIn(min = 40.dp).padding(end = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(units, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                            color = if (checked) Nd.Muted else Nd.GreenDark, textDecoration = TextDecoration.Underline)
+                    }
+                    if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                 }
                 trailing()
             }
@@ -181,17 +223,31 @@ fun ShoppingScreen(
                 context.startActivity(Intent.createChooser(send, "Partilhar lista"))
             })
         }
-        // Os marcados passam para o fim: o que falta comprar fica sempre em cima.
-        val rows: List<Any> = (lines + manual).sortedBy { if (it is ShoppingLine) it.product.inCart else (it as ManualShoppingItem).checked }
         fun key(row: Any) = if (row is ShoppingLine) "p" + row.product.id else "m" + (row as ManualShoppingItem).id
         val listState = rememberLazyListState()
-        KeepScroll(listState, rows.map(::key))
+        fun isChecked(row: Any) = if (row is ShoppingLine) row.product.inCart else (row as ManualShoppingItem).checked
+        // Os marcados passam para o fim, mas só depois de uma pausa sem mais toques. O visto aparece logo.
+        val rows: List<Any> = lines + manual
+        val checkedKeys = rows.filter(::isChecked).map(::key).toSet()
+        var moved by remember { mutableStateOf(checkedKeys) }
+        LaunchedEffect(checkedKeys) { if (moved != checkedKeys) { delay(MOVE_DELAY_MILLIS); moved = checkedKeys } }
+        val (inCart, left) = rows.partition { key(it) in moved }
+        KeepScroll(listState, left.map(::key) + (if (inCart.isEmpty()) emptyList() else listOf("carrinho")) + inCart.map(::key))
         LazyColumn(Modifier.weight(1f), listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-            item {
+            if (total > 0) item(key = "total") {
+              Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "$total ${if (total == 1) "item" else "itens"}" + if (checkedCount > 0) " · $checkedCount ${if (checkedCount == 1) "marcado" else "marcados"}" else "",
-                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
+                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted, modifier = Modifier.weight(1f),
                 )
+                if (total > LONG_LIST) Box {
+                    LinkButton("+ Adicionar", { adding = true })
+                    DropdownMenu(adding, onDismissRequest = { adding = false }) {
+                        DropdownMenuItem(text = { Text("Da despensa") }, onClick = { adding = false; fromPantry = true })
+                        DropdownMenuItem(text = { Text("Novo produto") }, onClick = { adding = false; onAddProduct() })
+                    }
+                }
+              }
             }
             if (total == 0) item {
                 Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -202,21 +258,27 @@ fun ShoppingScreen(
                     }
                 }
             }
-            items(rows, key = ::key) { row ->
+            val line: @Composable LazyItemScope.(Any) -> Unit = line@{ row ->
                 val m = row as? ManualShoppingItem
                 if (m != null) {
                     Line(Modifier.listItem(this), m.checked, { onCheckManual(m, it) }, m.name, "Item à mão") {
                         IconButton(onClick = { deletingManual = m }) { Icon(Icons.Filled.Delete, "Apagar ${m.name}", tint = Nd.Muted) }
                     }
-                    return@items
+                    return@line
                 }
                 val l = row as ShoppingLine
                 val p = l.product
-                Line(Modifier.listItem(this), p.inCart, { onCheck(p, it) }, p.name, l.subtitle()) {
+                Line(Modifier.listItem(this), p.inCart, { onCheck(p, it) }, p.name, l.subtitle(),
+                    units = l.unitsText(), onUnits = { counting = p }) {
                     IconButton(onClick = { onEdit(p) }) { Icon(Icons.Filled.Edit, "Editar ${p.name}", tint = Nd.Muted) }
                     IconButton(onClick = { removing = p }) { Icon(Icons.Filled.Delete, "Tirar ${p.name} da lista", tint = Nd.Muted) }
                 }
             }
+            items(left, key = ::key) { line(it) }
+            if (inCart.isNotEmpty()) item(key = "carrinho") {
+                SectionLabel("Já no carrinho", Modifier.listItem(this).padding(top = 18.dp, bottom = 4.dp))
+            }
+            items(inCart, key = ::key) { line(it) }
             item {
                 SecondaryButton("+ Adicionar da despensa", { fromPantry = true }, Modifier.fillMaxWidth().padding(top = 12.dp))
                 SecondaryButton("+ Adicionar novo produto", onAddProduct, Modifier.fillMaxWidth().padding(top = 10.dp))
@@ -233,6 +295,12 @@ fun ShoppingScreen(
         }
     }
 
+    counting?.let { p ->
+        QuantityDialog("Quantos queres comprar?", p.name, p.unitsToBuy, onDismiss = { counting = null }, max = StockRules.MAX) { n ->
+            counting = null
+            onUnits(p, n)
+        }
+    }
     removing?.let { p ->
         val asking = lines.firstOrNull { it.product.id == p.id }?.insaDiets.orEmpty()
         // Tirá-lo daqui não servia de nada: a dieta continua a pedi-lo e ele voltava logo.
@@ -251,7 +319,11 @@ fun ShoppingScreen(
                 Text(if (p.stock == Stock.HAVE) "O produto continua na despensa."
                 else "Como não o tens em casa, o produto é apagado, incluindo os valores nutricionais.")
             },
-            confirmButton = { TextButton(onClick = { removing = null; onRemove(p) }) { Text("Tirar") } },
+            // Vermelho só quando o produto se perde; se continuar na despensa, é uma ação normal.
+            confirmButton = {
+                val remove = { removing = null; onRemove(p) }
+                if (p.stock == Stock.HAVE) TextButton(onClick = remove) { Text("Tirar") } else DangerButton("Tirar", remove)
+            },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
         )
     }
@@ -260,7 +332,7 @@ fun ShoppingScreen(
             onDismissRequest = { deletingManual = null },
             title = { Text("Apagar “${m.name}”?") },
             text = { Text("Sai da lista de compras.") },
-            confirmButton = { TextButton(onClick = { deletingManual = null; onDeleteManual(m) }) { Text("Apagar", color = Nd.Orange) } },
+            confirmButton = { DangerButton("Apagar", { deletingManual = null; onDeleteManual(m) }) },
             dismissButton = { TextButton(onClick = { deletingManual = null }) { Text("Cancelar") } },
         )
     }
@@ -278,13 +350,13 @@ private fun PantryPickerSheet(pantry: List<Product>, onDismiss: () -> Unit, onAd
     var units by remember { mutableStateOf(emptyMap<String, Int>()) }
     // Os que já estão na lista ficam no fim e não se podem escolher.
     val rows = pantry.filter { Search.matches(query, it.name, it.brand) }
-        .sortedWith(compareBy({ it.extraToBuy > 0 }, { it.name.lowercase() }))
+        .sortedWith(compareBy({ it.extraToBuy > 0 }, { Search.sortKey(it.name) }))
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Adicionar da despensa", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+            Text("Adicionar da despensa", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() })
             Text("Os produtos escolhidos entram na lista e continuam na despensa.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-            if (pantry.isNotEmpty()) Field(null, query, { query = it }, placeholder = "Pesquisar", leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) })
+            if (pantry.isNotEmpty()) SearchField(query, { query = it })
             LazyColumn(Modifier.weight(1f, fill = false).heightIn(min = 160.dp, max = 400.dp)) {
                 items(rows, key = { it.id }) { p ->
                     val listed = p.extraToBuy > 0
@@ -303,7 +375,7 @@ private fun PantryPickerSheet(pantry: List<Product>, onDismiss: () -> Unit, onAd
                                 fontWeight = FontWeight.SemiBold, color = if (listed) Nd.Muted else Nd.Ink)
                             Text(if (listed) "Já está na lista" else "Tens ${p.quantity} em casa", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                         }
-                        if (n != null) Stepper(n, { units = units + (p.id to it) })
+                        if (n != null) Stepper(n, { units = units + (p.id to it) }, "Quantos queres comprar?", p.name)
                     }
                     Divider()
                 }

@@ -1,5 +1,21 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.data.Product
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.TextAutoSize
+import pt.umaia.nutridespensa.ui.Pill
+import pt.umaia.nutridespensa.ui.DangerButton
+import pt.umaia.nutridespensa.ui.SearchField
+import pt.umaia.nutridespensa.ui.nb
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -107,6 +123,12 @@ fun nextDietName(diets: List<Diet>): String {
     return generateSequence(diets.size + 1) { it + 1 }.map { "Dieta $it" }.first { it.lowercase() !in used }
 }
 
+/** Nome para uma cópia: “Dieta 1 (cópia)”, “Dieta 1 (cópia 2)”… */
+fun copyDietName(diets: List<Diet>, name: String): String {
+    val used = diets.map { it.name.trim().lowercase() }.toSet()
+    return generateSequence(1) { it + 1 }.map { if (it == 1) "$name (cópia)" else "$name (cópia $it)" }.first { it.lowercase() !in used }
+}
+
 /** Separador “Dieta”: lista simples das dietas guardadas. */
 @Composable
 fun DaysScreen(
@@ -117,19 +139,22 @@ fun DaysScreen(
     onActivate: (Diet) -> Unit,
     onCreate: (String) -> Unit,
     onDelete: (Diet) -> Unit,
+    onDuplicate: (Diet) -> Unit = {},
 ) {
     var creating by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<Diet?>(null) }
+    // A de hoje primeiro e as outras por nome: editar uma dieta não a muda de lugar.
+    val sorted = diets.sortedWith(compareBy({ it.id != activeId }, { Search.sortKey(it.name) }))
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AppTopBar("As minhas dietas")
             if (diets.isEmpty()) {
-                EmptyState("Ainda não montaste nenhuma dieta.") { PrimaryButton("Montar dieta", { creating = true }) }
+                EmptyState("Ainda não tens nenhuma dieta.") { PrimaryButton("Nova dieta", { creating = true }) }
                 return@Column
             }
             LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 88.dp)) {
-                items(diets, key = { it.id }) { d ->
+                items(sorted, key = { it.id }) { d ->
                     val kcal = catalog.totals(d)[Nutrient.KCAL]
                     val active = d.id == activeId
                     Column(Modifier.listItem(this)) {
@@ -139,21 +164,20 @@ fun DaysScreen(
                         ) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(d.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
-                                    if (active) SoftTag("ativa")
+                                    Text(d.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                                        color = Nd.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (active) SoftTag("hoje")
                                 }
                                 Text(
-                                    "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal",
+                                    "${d.allItems.size} alimentos · ${fmt(kcal, 0)} kcal".nb(),
                                     style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
                                 )
                             }
                             // Só este botão muda a dieta de hoje. Abrir uma dieta não a ativa.
-                            IconButton(onClick = { onActivate(d) }, enabled = !active) {
-                                Icon(
-                                    painterResource(if (active) R.drawable.ic_event_available else R.drawable.ic_calendar),
-                                    contentDescription = if (active) "${d.name} é a dieta de hoje" else "Usar ${d.name} hoje",
-                                    tint = if (active) Nd.Green else Nd.Muted,
-                                )
+                            if (!active) LinkButton("Usar hoje", { onActivate(d) }, Modifier.semantics { contentDescription = "Usar ${d.name} hoje" },
+                                contentPadding = PaddingValues(horizontal = 8.dp))
+                            IconButton(onClick = { onDuplicate(d) }) {
+                                Icon(painterResource(R.drawable.ic_copy), contentDescription = "Duplicar ${d.name}", tint = Nd.Muted, modifier = Modifier.size(20.dp))
                             }
                             IconButton(onClick = { toDelete = d }) { Icon(Icons.Filled.Delete, contentDescription = "Apagar ${d.name}", tint = Nd.Muted) }
                         }
@@ -176,7 +200,7 @@ fun DaysScreen(
             onDismissRequest = { toDelete = null },
             title = { Text("Apagar “${d.name}”?") },
             text = { Text("A dieta é apagada. Os produtos da despensa ficam como estão.") },
-            confirmButton = { TextButton(onClick = { toDelete = null; onDelete(d) }) { Text("Apagar") } },
+            confirmButton = { DangerButton("Apagar", { toDelete = null; onDelete(d) }) },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } },
         )
     }
@@ -188,11 +212,13 @@ fun NameDialog(
     error: (String) -> String? = { null }, onConfirm: (String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initial) }
+    val ok = name.isNotBlank() && error(name) == null
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Field("Nome", name, { name = it }, placeholder = placeholder, error = if (name.isBlank()) null else error(name)) },
-        confirmButton = { TextButton(enabled = name.isNotBlank() && error(name) == null, onClick = { onConfirm(name.trim()) }) { Text("Guardar") } },
+        text = { Field("Nome", name, { name = it }, placeholder = placeholder, error = if (name.isBlank()) null else error(name),
+            capitalize = true, onDone = { if (ok) onConfirm(name.trim()) }, autoFocus = true, selectAll = true) },
+        confirmButton = { TextButton(enabled = ok, onClick = { onConfirm(name.trim()) }) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
@@ -213,6 +239,12 @@ fun DayEditorScreen(
     onSubstitutes: () -> Unit = {},
     onReplaceItem: (mealIdx: Int, itemIdx: Int, new: DietItem) -> Unit = { _, _, _ -> },
     onRemoveMeal: (mealIdx: Int) -> Unit = {},
+    /** Abre logo a tabela INSA (vem de “Procurar na tabela INSA”, nas sugestões). */
+    openInsa: Boolean = false,
+    onInsaOpened: () -> Unit = {},
+    /** Abre logo a troca do alimento que ficou sem valores (vem do aviso no Início ou na Análise). */
+    chooseOther: Boolean = false,
+    onChooseOtherOpened: () -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf(false) }
     var addingTo by remember { mutableStateOf<Int?>(null) }
@@ -221,6 +253,23 @@ fun DayEditorScreen(
     var replacing by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var addingMeal by remember { mutableStateOf(false) }
     var removingMeal by remember { mutableStateOf<Int?>(null) }
+    var renamingMeal by remember { mutableStateOf<Int?>(null) }
+    // Alimento cujo produto foi apagado: escolhe-se outro para o lugar dele.
+    var choosingOther by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var startOnInsa by remember { mutableStateOf(false) }
+    LaunchedEffect(openInsa) {
+        if (!openInsa) return@LaunchedEffect
+        startOnInsa = true
+        addingTo = diet.meals.indexOfFirst { it.items.isEmpty() }.takeIf { it >= 0 } ?: diet.meals.lastIndex
+        onInsaOpened()
+    }
+    LaunchedEffect(chooseOther) {
+        if (!chooseOther) return@LaunchedEffect
+        choosingOther = diet.meals.withIndex().firstNotNullOfOrNull { (mi, m) ->
+            m.items.indexOfFirst { !catalog.exists(it) }.takeIf { it >= 0 }?.let { mi to it }
+        }
+        onChooseOtherOpened()
+    }
     val totals = catalog.totals(diet)
 
     val drag = remember { MealDragState() }
@@ -250,12 +299,21 @@ fun DayEditorScreen(
                 }
                 val missing = catalog.missingNames(diet)
                 if (missing.isNotEmpty()) item(key = "missing") { MissingBox(missing, Modifier.padding(top = 4.dp),
-                    // Só há substitutos a propor para o que acabou; os alimentos INSA já estão na lista de compras.
-                    onClick = onSubstitutes.takeIf { diet.allItems.any(catalog::isMissing) }) }
+                    onClick = onSubstitutes) }
                 shown.meals.forEachIndexed { mi, meal ->
                     item(key = "meal-${mealKeys[mi]}") {
                         Row(Modifier.listItem(this).fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(meal.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+                            Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Mudar o nome") { renamingMeal = mi }.heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                // Com letra grande, as kcal passam para baixo em vez de cortarem o nome.
+                                FlowRow(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                                    Text(meal.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = Nd.Ink,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (meal.items.any(catalog::exists)) Text("${fmt(meal.items.sumOf { catalog.totals(it)[Nutrient.KCAL] }, 0)} kcal".nb(),
+                                        style = MaterialTheme.typography.bodySmall, color = Nd.Muted, maxLines = 1)
+                                }
+                                Icon(painterResource(R.drawable.ic_edit), contentDescription = null, tint = Nd.Muted, modifier = Modifier.padding(start = 8.dp).size(16.dp))
+                            }
                             if (shown.meals.size > 1) {
                                 MealDragHandle(drag, mi, shown.meals.size, meal.name, moveMeal)
                                 // X para a refeição e lixo para o alimento, para não se confundirem.
@@ -275,12 +333,18 @@ fun DayEditorScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(item.name, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
+                                        Text(item.name.nb(), style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
                                         // O peso vai sempre na segunda linha, para um nome comprido não o empurrar.
-                                        if (exists) Text("${fmt(item.grams, 0)} g · ${fmt(kcal, 0)} kcal", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-                                        else Text("${fmt(item.grams, 0)} g · já não existe na despensa", style = MaterialTheme.typography.bodySmall, color = Nd.Orange)
+                                        if (exists) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                                            Text("${fmt(item.grams, 0)} ${catalog.unit(item)} · ${fmt(kcal, 0)} kcal".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                                            // Por baixo do nome, para não o apertar.
+                                            if (catalog.toBuy(item) != null) StockTag(Stock.TO_BUY)
+                                        }
+                                        else {
+                                            Text("${fmt(item.grams, 0)} ${catalog.unit(item)} · já não existe na despensa".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Orange)
+                                            LinkButton("Escolher outro", { choosingOther = mi to ii }, contentPadding = PaddingValues(vertical = 8.dp))
+                                        }
                                     }
-                                    if (catalog.toBuy(item) != null) StockTag(Stock.TO_BUY)
                                     // Sem valores nutricionais (produto apagado) não há com que comparar.
                                     if (exists) IconButton(onClick = { replacing = mi to ii }) {
                                         Icon(painterResource(R.drawable.ic_swap), contentDescription = "Substituir ${item.name}", tint = Nd.Green)
@@ -294,7 +358,7 @@ fun DayEditorScreen(
                         }
                     }
                     item(key = "add-${mealKeys[mi]}") {
-                        LinkButton("+ Adicionar alimento", { addingTo = mi }, Modifier.listItem(this))
+                        LinkButton("+ Adicionar alimento", { addingTo = mi }, Modifier.listItem(this), contentPadding = PaddingValues(vertical = 8.dp))
                     }
                 }
                 item(key = "addMeal") {
@@ -325,9 +389,10 @@ fun DayEditorScreen(
                 }
                 // Numa linha só deles, para números maiores não empurrarem o “Analisar”.
                 Text(
-                    "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)} g · Carboidratos ${fmt(totals[Nutrient.CARBS], 0)} g · Gordura ${fmt(totals[Nutrient.FAT], 0)} g",
+                    "Proteína ${fmt(totals[Nutrient.PROTEIN], 0)} g · Carboidratos ${fmt(totals[Nutrient.CARBS], 0)} g · Gordura ${fmt(totals[Nutrient.FAT], 0)} g".nb(),
                     style = MaterialTheme.typography.labelSmall, color = Nd.Muted,
                 )
+                Text("Guardado automaticamente", style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
             }
         }
     }
@@ -337,6 +402,14 @@ fun DayEditorScreen(
     if (addingMeal) NameDialog("Nova refeição", "", onDismiss = { addingMeal = false }, placeholder = "Ex.: Ceia", error = diet::mealNameError) {
         addingMeal = false
         onSave(diet.addMeal(it))
+    }
+    renamingMeal?.let { mi ->
+        val meal = diet.meals.getOrNull(mi)
+        if (meal == null) renamingMeal = null
+        else NameDialog("Nome da refeição", meal.name, onDismiss = { renamingMeal = null }, error = { diet.mealNameError(it, mi) }) {
+            renamingMeal = null
+            if (it != meal.name) onSave(diet.renameMeal(mi, it))
+        }
     }
     removingMeal?.let { mi ->
         val meal = diet.meals.getOrNull(mi)
@@ -351,23 +424,37 @@ fun DayEditorScreen(
                     else -> "Os ${meal.items.size} alimentos desta refeição também saem da dieta."
                 })
             },
-            confirmButton = { TextButton(onClick = { removingMeal = null; onRemoveMeal(mi) }) { Text("Remover", color = Nd.Orange) } },
+            confirmButton = { DangerButton("Remover", { removingMeal = null; onRemoveMeal(mi) }) },
             dismissButton = { TextButton(onClick = { removingMeal = null }) { Text("Cancelar") } },
         )
     }
 
     addingTo?.let { mi ->
         AddFoodSheet(
-            mealName = diet.meals[mi].name,
+            // “ao” só serve para as refeições de origem; as criadas pela pessoa podem ser “Ceia”.
+            title = diet.meals[mi].name.let { if (it in Diet.DEFAULT_MEALS) "Adicionar ao ${it.lowercase()}" else "Adicionar a “$it”" },
+            firstTab = if (startOnInsa) 1 else 0,
             catalog = catalog,
             generic = generic,
             online = online,
-            onDismiss = { addingTo = null },
+            onDismiss = { addingTo = null; startOnInsa = false },
             // O painel fica aberto, para juntar vários alimentos seguidos.
             onAdd = { item ->
                 onSave(diet.copy(meals = diet.meals.mapIndexed { i, m -> if (i == mi) m.copy(items = m.items + item) else m }))
             },
-            onNewProductToBuy = { addingTo = null; onNewProductToBuy(it) },
+            onNewProductToBuy = { addingTo = null; startOnInsa = false; onNewProductToBuy(it) },
+        )
+    }
+
+    choosingOther?.let { (mi, ii) ->
+        val old = diet.meals.getOrNull(mi)?.items?.getOrNull(ii)
+        if (old == null) choosingOther = null
+        else AddFoodSheet(
+            title = "Trocar ${old.name}", action = "Trocar", startGrams = old.grams,
+            catalog = catalog, generic = generic, online = online,
+            onDismiss = { choosingOther = null },
+            onAdd = { new -> choosingOther = null; onReplaceItem(mi, ii, new) },
+            onNewProductToBuy = { choosingOther = null; onNewProductToBuy(it) },
         )
     }
 
@@ -375,13 +462,14 @@ fun DayEditorScreen(
         val item = diet.meals.getOrNull(mi)?.items?.getOrNull(ii)
         if (item == null) replacing = null
         else ReplaceSheet(
-            item = item, mealName = diet.meals[mi].name,
+            item = item, unit = catalog.unit(item), mealName = diet.meals[mi].name,
             options = remember(diet, catalog, targets, mi, ii) {
                 SuggestionEngine(catalog, targets).options(diet, mi, ii, max = 6)
-                    .map { ReplaceOption(it.result.meals[mi].items[ii], it.originLabel, it.effect) }
+                    .map { s -> s.result.meals[mi].items[ii].let { ReplaceOption(it, catalog.unit(it), s.originLabel, s.effect) } }
             },
             onDismiss = { replacing = null },
             onReplace = { new -> replacing = null; onReplaceItem(mi, ii, new) },
+            onOther = { replacing = null; choosingOther = mi to ii },
         )
     }
 
@@ -392,7 +480,7 @@ fun DayEditorScreen(
             onDismissRequest = { removing = null },
             title = { Text("Remover “${item.name}”?") },
             text = { Text("Sai desta refeição. O produto continua na despensa.".takeIf { item.origin == ItemOrigin.PANTRY } ?: "Sai desta refeição.") },
-            confirmButton = { TextButton(onClick = { removing = null; onRemoveItem(mi, ii) }) { Text("Remover", color = Nd.Orange) } },
+            confirmButton = { DangerButton("Remover", { removing = null; onRemoveItem(mi, ii) }) },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancelar") } },
         )
     }
@@ -403,30 +491,33 @@ fun DayEditorScreen(
         else GramsDialog(
             item = item,
             per100 = catalog.per100(item),
+            unit = catalog.unit(item),
             onDismiss = { editing = null },
-            onRemove = { editing = null; onRemoveItem(mi, ii) },
+            // Pergunta sempre primeiro, como no caixote.
+            onRemove = { editing = null; removing = mi to ii },
             onSave = { g -> editing = null; updateItem(mi, ii, item.copy(grams = g)) },
         )
     }
 }
 
 @Composable
-private fun GramsDialog(item: DietItem, per100: Nutrients?, onDismiss: () -> Unit, onRemove: () -> Unit, onSave: (Double) -> Unit) {
+private fun GramsDialog(item: DietItem, per100: Nutrients?, unit: String, onDismiss: () -> Unit, onRemove: () -> Unit, onSave: (Double) -> Unit) {
     var grams by remember { mutableStateOf(fmtInput(item.grams, 0)) }
-    val g = parseNum(grams)
+    val g = parseNum(grams)?.takeIf { it > 0 }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(item.name) },
+        title = { Text(item.name.nb()) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Quantidade (g)", grams, { grams = it }, keyboardType = KeyboardType.Decimal)
-                if (g != null && per100 != null) Text(preview(per100, g), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                Field("Quantidade ($unit)", grams, { grams = it }, keyboardType = KeyboardType.Decimal, onDone = { g?.let(onSave) }, autoFocus = true, selectAll = true)
+                GramShortcuts(g, unit) { grams = it }
+                if (g != null && per100 != null) Text(preview(per100, g, sign = ""), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             }
         },
-        confirmButton = { TextButton(enabled = g != null && g > 0, onClick = { onSave(g!!) }) { Text("Guardar") } },
+        confirmButton = { TextButton(enabled = g != null, onClick = { onSave(g!!) }) { Text("Guardar") } },
         dismissButton = {
             Row {
-                TextButton(onClick = onRemove) { Text("Remover", color = Nd.Orange) }
+                DangerButton("Remover", onRemove)
                 TextButton(onClick = onDismiss) { Text("Cancelar") }
             }
         },
@@ -434,40 +525,57 @@ private fun GramsDialog(item: DietItem, per100: Nutrients?, onDismiss: () -> Uni
 }
 
 /** "+195 kcal · Proteína 3,8 g · Carboidratos 43 g · Gordura 0,5 g" */
-fun preview(per100: Nutrients, grams: Double): String {
+fun preview(per100: Nutrients, grams: Double, sign: String = "+"): String {
     val t = per100.forGrams(grams)
-    return "+${fmt(t[Nutrient.KCAL], 0)} kcal · Proteína ${fmt(t[Nutrient.PROTEIN])} g · Carboidratos ${fmt(t[Nutrient.CARBS])} g · Gordura ${fmt(t[Nutrient.FAT])} g"
+    return "$sign${fmt(t[Nutrient.KCAL], 0)} kcal · Proteína ${fmt(t[Nutrient.PROTEIN])} g · Carboidratos ${fmt(t[Nutrient.CARBS])} g · Gordura ${fmt(t[Nutrient.FAT])} g".nb()
 }
+
+/** Quantidades mais usadas, para não ter de abrir o teclado. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GramShortcuts(grams: Double?, unit: String, onPick: (String) -> Unit) = FlowRow(
+    Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    listOf(50, 100, 150, 200).forEach { g -> Pill("$g $unit".nb(), grams == g.toDouble(), padding = 11.dp) { onPick("$g") } }
+}
+
+/** Um alimento que se pode escolher para a dieta. */
+private data class FoodRow(val origin: ItemOrigin, val id: String, val name: String, val per100: Nutrients, val brand: String? = null, val unit: String = "g")
+
+private fun Product.toFoodRow() = FoodRow(ItemOrigin.PANTRY, id, name, per100, brand, packageUnit)
 
 /** 09b Adicionar alimento — 3 separadores: Despensa, Tabela INSA, Por comprar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddFoodSheet(
-    mealName: String,
+    title: String,
     catalog: FoodCatalog,
     generic: List<GenericFood>,
     online: Boolean,
     onDismiss: () -> Unit,
     onAdd: (DietItem) -> Unit,
     onNewProductToBuy: (barcode: Boolean) -> Unit,
+    firstTab: Int = 0,
+    action: String = "Adicionar",
+    /** Ao trocar um alimento, começa com o peso do que sai. */
+    startGrams: Double? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(firstTab) }
     var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf<Triple<ItemOrigin, String, Pair<String, Nutrients>>?>(null) }
+    var selected by remember { mutableStateOf<FoodRow?>(null) }
     var grams by remember { mutableStateOf("100") }
     var added by remember { mutableStateOf(emptyList<String>()) }
     /** O último alimento adicionado entrou na lista de compras. */
     var listed by remember { mutableStateOf(false) }
 
-    val have = catalog.products.values.filter { it.stock == Stock.HAVE }.sortedBy { it.name }
-    val toBuy = catalog.products.values.filter { it.unitsToBuy > 0 }.sortedBy { it.name }
-    fun matches(name: String) = Search.matches(query, name)
+    val have = catalog.products.values.filter { it.stock == Stock.HAVE }.sortedBy { Search.sortKey(it.name) }
+    val toBuy = catalog.products.values.filter { it.unitsToBuy > 0 }.sortedBy { Search.sortKey(it.name) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = Color.White) {
-        Column(Modifier.padding(horizontal = 16.dp).heightIn(min = 400.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // “ao” só serve para as refeições de origem; as criadas pela pessoa podem ser “Ceia”.
-            Text(if (mealName in Diet.DEFAULT_MEALS) "Adicionar ao ${mealName.lowercase()}" else "Adicionar a “$mealName”", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+        // Sempre com a mesma altura: ao trocar de separador, eles não fogem do dedo.
+        Column(Modifier.padding(horizontal = 16.dp).fillMaxHeight(0.92f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() },
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             PrimaryTabRow(
                 selectedTabIndex = tab, containerColor = Color.White, contentColor = Nd.GreenDark,
                 indicator = { TabRowDefaults.PrimaryIndicator(Modifier.tabIndicatorOffset(tab), color = Nd.Green, width = 64.dp) },
@@ -477,43 +585,53 @@ private fun AddFoodSheet(
                     Tab(
                         selected = tab == i, onClick = { tab = i; selected = null },
                         selectedContentColor = Nd.GreenDark, unselectedContentColor = Nd.Label,
-                        text = { Text(t, style = MaterialTheme.typography.labelMedium, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
+                        // Com letra grande encolhe, em vez de partir “Despensa” em duas linhas.
+                        text = { Text(t, style = MaterialTheme.typography.labelMedium, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal, maxLines = 1,
+                            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = MaterialTheme.typography.labelMedium.fontSize, stepSize = 0.5.sp)) },
                     )
                 }
             }
-            Field(null, query, { query = it }, placeholder = "Pesquisar", leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) })
+            SearchField(query, { query = it })
 
-            val rows: List<Triple<ItemOrigin, String, Pair<String, Nutrients>>> = when (tab) {
-                0 -> have.filter { matches(it.name) }.map { Triple(ItemOrigin.PANTRY, it.id, it.name to it.per100) }
-                1 -> generic.filter { matches(it.name) }.map { Triple(ItemOrigin.INSA, it.id, it.name to it.per100) }
-                else -> toBuy.filter { matches(it.name) }.map { Triple(ItemOrigin.PANTRY, it.id, it.name to it.per100) }
-            }
+            val rows: List<FoodRow> = when (tab) {
+                0 -> have.map(Product::toFoodRow)
+                1 -> generic.map { FoodRow(ItemOrigin.INSA, it.id, it.name, it.per100) }
+                else -> toBuy.map(Product::toFoodRow)
+            }.filter { Search.matches(query, it.name, it.brand) }
 
-            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 320.dp)) {
-                items(rows, key = { it.second }) { r ->
-                    val (origin, id, np) = r
-                    val isSel = selected?.second == id
+            val ranked = Search.ranked(rows, query) { it.name }
+            val category = remember(generic) { generic.associate { it.id to it.category } }
+            val list = rememberLazyListState()
+            LaunchedEffect(tab, query) { list.scrollToItem(0) }
+            LazyColumn(Modifier.weight(1f), list) {
+                val row: @Composable (FoodRow) -> Unit = { r ->
+                    val isSel = selected?.id == r.id
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                             .background(if (isSel) Nd.GreenSoft else Color.White)
-                            .clickable {
+                            .selectable(selected = isSel, role = Role.RadioButton) {
                                 // Cada alimento começa na sua porção; tocar outra vez no mesmo não apaga o que se escreveu.
-                                if (!isSel) grams = fmt(SuggestionEngine.defaultPortion(np.second), 0)
+                                if (!isSel) grams = fmtInput(startGrams ?: SuggestionEngine.defaultPortion(r.per100), 0)
                                 selected = r
                             }
                             .padding(horizontal = 6.dp, vertical = 9.dp)
                     ) {
-                        Text(np.first, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                        Text((r.name + (r.brand?.let { " · $it" } ?: "")).nb(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
                         Text(
-                            (if (origin == ItemOrigin.INSA) "INSA · " else if (tab == 2) "Por comprar · " else "Despensa · ") +
-                                "${np.second.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g",
+                            "${r.per100.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 ${r.unit}".nb(),
                             style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
                         )
                     }
                     Divider()
                 }
+                if (tab == 1) foodGroups(ranked, query, { category[it.id].orEmpty() }, { it.id }, row)
+                else items(ranked, key = { it.id }) { row(it) }
                 if (rows.isEmpty()) item {
-                    Text("Nada encontrado. Lê o rótulo ou cria à mão.", modifier = Modifier.padding(8.dp), color = Nd.Muted,
+                    Text(when {
+                        query.isNotBlank() -> "Nada encontrado com “${query.trim()}”."
+                        tab == 0 -> "A despensa está vazia. Escolhe na tabela INSA ou adiciona um produto."
+                        else -> "Não há nada por comprar."
+                    }, modifier = Modifier.padding(8.dp), color = Nd.Muted,
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -523,24 +641,28 @@ private fun AddFoodSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Sem rede não dá para procurar o código no Open Food Facts: só manual.
                     if (online) SecondaryButton("Código de barras", { onNewProductToBuy(true) }, Modifier.weight(1f))
-                    SecondaryButton("Criar à mão", { onNewProductToBuy(false) }, Modifier.weight(1f))
+                    SecondaryButton("Introduzir à mão", { onNewProductToBuy(false) }, Modifier.weight(1f))
                 }
             }
 
-            selected?.let { (origin, id, np) ->
-                val g = parseNum(grams)
-                InfoBox {
-                    Field("Quantidade (g)", grams, { grams = it }, keyboardType = KeyboardType.Decimal)
-                    if (g != null) Text("${np.first}: ${preview(np.second, g)}", style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
-                }
-                PrimaryButton("Adicionar", {
-                    val item = DietItem(origin, id, np.first, g!!)
+            selected?.let { r ->
+                val g = parseNum(grams)?.takeIf { it > 0 }
+                fun add() {
+                    val item = DietItem(r.origin, r.id, r.name, g ?: return)
                     onAdd(item)
-                    added = added + "${np.first} · ${fmt(g, 0)} g"
-                    listed = origin == ItemOrigin.INSA && catalog.toBuy(item) != null
+                    added = added + "${r.name} · ${fmt(g, 0)} ${r.unit}".nb()
+                    listed = r.origin == ItemOrigin.INSA && catalog.toBuy(item) != null
                     selected = null
                     query = ""
-                }, Modifier.fillMaxWidth(), enabled = g != null && g > 0)
+                }
+                InfoBox {
+                    // A lista encolhe e pode esconder a linha escolhida: o nome fica sempre aqui.
+                    Text((r.name + (r.brand?.let { " · $it" } ?: "")).nb(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Nd.Ink)
+                    Field("Quantidade (${r.unit})", grams, { grams = it }, keyboardType = KeyboardType.Decimal, onDone = ::add, selectAll = true)
+                    GramShortcuts(g, r.unit) { grams = it }
+                    if (g != null) Text(preview(r.per100, g), style = MaterialTheme.typography.labelSmall, color = Nd.Muted)
+                }
+                PrimaryButton(action, ::add, Modifier.fillMaxWidth(), enabled = g != null)
             }
             if (selected == null && added.isNotEmpty()) {
                 Text("Adicionado: ${added.last()}" + (if (added.size > 1) " (${added.size} no total)" else "") + if (listed) ". Está na lista de compras." else "",
@@ -553,27 +675,30 @@ private fun AddFoodSheet(
     }
 }
 
-private data class ReplaceOption(val item: DietItem, val origin: String, val difference: String)
+private data class ReplaceOption(val item: DietItem, val unit: String, val origin: String, val difference: String)
 
 /** Substitutos para um alimento de uma refeição. Escolhe-se um e só o botão “Substituir” faz a troca. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReplaceSheet(
     item: DietItem,
+    unit: String,
     mealName: String,
     options: List<ReplaceOption>,
     onDismiss: () -> Unit,
     onReplace: (DietItem) -> Unit,
+    /** Nenhum serve: escolher livremente na despensa ou na tabela INSA. */
+    onOther: () -> Unit,
 ) {
     var chosen by remember { mutableStateOf<DietItem?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-            Text("Substituir ${item.name}", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
-            Text("${fmt(item.grams, 0)} g · $mealName", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            Text("Substituir ${item.name}".nb(), style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() })
+            Text("${fmt(item.grams, 0)} $unit · $mealName".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             if (options.isEmpty()) {
-                Text("Não encontrei nenhum alimento com nutrientes parecidos.", style = MaterialTheme.typography.bodyMedium,
+                Text("Não há nenhum alimento com nutrientes parecidos.", style = MaterialTheme.typography.bodyMedium,
                     color = Nd.Text, modifier = Modifier.padding(vertical = 16.dp))
-                SecondaryButton("Fechar", onDismiss, Modifier.fillMaxWidth())
+                PrimaryButton("Escolher outro alimento", onOther, Modifier.fillMaxWidth())
                 return@Column
             }
             LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp)) {
@@ -588,9 +713,9 @@ private fun ReplaceSheet(
                         RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(horizontal = 12.dp),
                             colors = RadioButtonDefaults.colors(selectedColor = Nd.Green, unselectedColor = Nd.Label))
                         Column(Modifier.weight(1f)) {
-                            Text("${o.item.name} · ${fmt(o.item.grams, 0)} g", style = MaterialTheme.typography.bodyMedium,
+                            Text("${o.item.name} · ${fmt(o.item.grams, 0)} ${o.unit}".nb(), style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold, color = Nd.Ink)
-                            Text("${o.origin} · ${o.difference}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                            Text("${o.origin} · ${o.difference}".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                         }
                     }
                 }

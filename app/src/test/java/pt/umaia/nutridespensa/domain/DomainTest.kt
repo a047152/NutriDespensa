@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.domain
 
+import pt.umaia.nutridespensa.ui.screens.copyDietName
+import pt.umaia.nutridespensa.ui.SuggestionSession
+import pt.umaia.nutridespensa.ui.nb
 import pt.umaia.nutridespensa.ui.toDraft
 import pt.umaia.nutridespensa.data.Totals
 import pt.umaia.nutridespensa.ui.openIssues
@@ -385,11 +388,12 @@ class StockRulesTest {
         assertEquals(160.0, line.grams, 0.0)
         assertEquals(listOf("A", "B"), line.insaDiets)
         assertEquals(listOf("Arroz"), FoodCatalog(emptyMap(), generic).missingNames(diets[0]))
-        // Comprado: sai da lista, e as sugestões não o tratam como um produto que acabou.
+        // Comprado: sai da lista e deixa de precisar de substituto.
         val bought = mapOf(line.product.id to StockRules.bought(line.product))
         assertTrue(shoppingLines(diets, bought, generic).isEmpty())
         assertTrue(FoodCatalog(bought, generic).missingNames(diets[0]).isEmpty())
-        assertFalse(FoodCatalog(emptyMap(), generic).isMissing(diets[0].allItems[0]))
+        assertTrue(FoodCatalog(emptyMap(), generic).isMissing(diets[0].allItems[0]))
+        assertFalse(FoodCatalog(bought, generic).isMissing(diets[0].allItems[0]))
         // Marcado: há uma linha só. Um produto com o mesmo nome em casa também conta.
         assertEquals(1, shoppingLines(diets, mapOf(line.product.id to line.product.copy(inCart = true)), generic).size)
         assertTrue(shoppingLines(diets, mapOf("x" to product(Stock.HAVE, 1).copy(id = "x", name = "arroz")), generic).isEmpty())
@@ -468,6 +472,7 @@ class SubstituteTest {
         val s = engine(chicken, tuna, eggs, rice, oil).suggest(diet(chicken to 150.0, oil to 10.0)).swaps().single()
         assertEquals("Atum", s.foodId)
         assertEquals("Não tens Frango em casa · Almoço", s.reason)
+        assertEquals("Almoço", s.missingIn)
         // 150 g de frango têm 34,5 g de proteína, o mesmo que cerca de 140 g de atum.
         assertEquals(140.0, s.result.allItems.first().grams, 0.0)
         assertEquals("Azeite", s.result.allItems.last().name)
@@ -477,6 +482,24 @@ class SubstituteTest {
         val noRice = rice.copy(stock = Stock.TO_BUY)
         val s = engine(chicken, noRice, tuna, pasta, oil).suggest(diet(chicken to 150.0, noRice to 80.0)).swaps()
         assertEquals(listOf("Atum", "Massa"), s.map { it.foodId })
+    }
+
+    @Test fun insaFoodNotAtHomeAlsoGetsASubstitute() {
+        val turkey = g("t", "Peru, peito, grelhado", 135.0, 2.5, 0.0, 28.0)
+        val hake = g("h", "Pescada, cozida", 100.0, 1.0, 0.0, 22.0)
+        val d = Diet("d", "Dieta", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.INSA, "t", turkey.name, 100.0)))))
+        val fromPantry = engine(tuna, generic = listOf(turkey, hake)).suggest(d).swaps().single()
+        assertEquals("Atum", fromPantry.foodId)
+        assertEquals("Não tens Peru, peito, grelhado em casa · Almoço", fromPantry.reason)
+        // Sem nada parecido em casa, propõe outro da tabela; depois de aplicado, não propõe logo trocá-lo outra vez.
+        val e = engine(oil, generic = listOf(turkey, hake))
+        val swap = e.suggest(d).swaps().single()
+        assertEquals("h", swap.foodId)
+        val session = SuggestionSession(d, swap.result, listOf(swap.changeText))
+        assertTrue(e.suggest(session.working, chosen = session.chosen).swaps().isEmpty())
+        // Já comprado: não há nada a trocar.
+        val bought = p("insa-t", 135.0, 2.5, 0.0, 28.0)
+        assertTrue(engine(bought, tuna, generic = listOf(turkey, hake)).suggest(d).swaps().isEmpty())
     }
 
     @Test fun foodAtHomeIsNotReplaced() {
@@ -513,6 +536,7 @@ class SubstituteTest {
         // “Frango” está por comprar e o arroz já está na refeição: só sobra o peru.
         assertEquals(listOf("Peru"), o.map { it.foodId })
         assertNull(o.single().reason)
+        assertNull(o.single().missingIn)
         assertEquals(listOf("Peru", "Arroz"), o.single().result.allItems.map { it.name })
         // Continua a não haver sugestão automática para o que há em casa.
         assertTrue(e.suggest(diet(tuna to 100.0, rice to 80.0)).swaps().isEmpty())
@@ -722,5 +746,69 @@ class SuggestionTextTest {
         assertEquals(false, improved(Nutrient.PROTEIN, 124.0, 129.0))
         assertEquals(null, improved(Nutrient.FAT, 69.0, 70.0))
         assertEquals(null, improved(Nutrient.CARBS, 188.0, 188.2))
+    }
+
+    @Test fun searchPutsTheLikelyFoodsFirst() {
+        val names = listOf("Pão de arroz", "Barroz", "Arroz integral", "Arroz branco")
+        assertEquals(listOf("Arroz branco", "Arroz integral", "Pão de arroz", "Barroz"), Search.ranked(names, "arroz") { it })
+        assertEquals(names, Search.ranked(names, " ") { it })
+    }
+
+    @Test fun listsAreSortedWithoutAccentsAndWithNaturalNumbers() {
+        assertEquals(listOf("Água", "arroz", "Dieta 2", "Dieta 10", "Óleo"), listOf("Óleo", "Dieta 10", "arroz", "Dieta 2", "Água").sortedBy(Search::sortKey))
+    }
+
+    @Test fun numberAndUnitStayTogether() {
+        assertEquals("+30\u00A0g · 95\u00A0kcal\u00A0/100\u00A0g", "+30 g · 95 kcal /100 g".nb())
+        assertEquals("2 gomas", "2 gomas".nb())
+        assertEquals("cerca de 50\u00A0% cacau", "cerca de 50 % cacau".nb())
+    }
+
+    @Test fun missingAmountMatchesTheNumbersOnTheScreen() {
+        val t = Targets(kcal = 3050.0, protein = 125.0, carbs = 410.0, fat = 102.0, fiber = 25.0, salt = 5.0)
+        val checks = Analyzer.analyze(Totals(mapOf(Nutrient.KCAL to 402.5, Nutrient.PROTEIN to 6.1)), t).associateBy { it.nutrient }
+        assertEquals(2647.0, checks.getValue(Nutrient.KCAL).shownGap, 0.0)       // 3050 − 403
+        assertEquals(118.9, checks.getValue(Nutrient.PROTEIN).shownGap, 1e-6)
+    }
+
+    @Test fun suggestionsStartAgainWhenTheDietChanged() {
+        val diet = Diet.empty("d", "Dieta 1")
+        val working = SuggestionSession(diet, diet).copy(changes = listOf("x"))
+        assertTrue(working === SuggestionSession.of(working, diet))
+        val edited = diet.renameMeal(0, "Brunch")
+        assertEquals(SuggestionSession(edited, edited), SuggestionSession.of(working, edited))   // senão gravava-se a versão antiga por cima
+        assertEquals("e", SuggestionSession.of(working, diet.copy(id = "e")).original.id)
+    }
+
+    @Test fun mealsAreRenamedOnlyToFreeNames() {
+        val diet = Diet.empty("d", "Dieta 1")
+        assertEquals("Brunch", diet.renameMeal(0, " Brunch ").meals[0].name)
+        assertEquals(diet, diet.renameMeal(0, diet.meals[1].name))
+        assertEquals(null, diet.mealNameError(diet.meals[0].name, 0))
+    }
+
+    @Test fun copiedDietsGetAFreeName() {
+        val a = Diet.empty("a", "Dieta 1")
+        assertEquals("Dieta 1 (cópia)", copyDietName(listOf(a), a.name))
+        assertEquals("Dieta 1 (cópia 2)", copyDietName(listOf(a, Diet.empty("b", "Dieta 1 (cópia)")), a.name))
+    }
+
+    @Test fun typedGoalsAreToldApartFromCalculatedOnes() {
+        val p = Profile(25, Sex.FEMALE, 165.0, 60.0, Activity.LIGHT)
+        val t = GoalCalculator.targets(p, Goal.MAINTAIN)
+        assertTrue(GoalCalculator.isCalculated(p, Goal.MAINTAIN, t))
+        assertFalse(GoalCalculator.isCalculated(p, Goal.MAINTAIN, t.copy(protein = t.protein + 5)))
+    }
+
+    @Test fun quantityToBuyCanBeSet() {
+        val p = Product("x", "X", per100 = Nutrients(), source = Source.MANUAL, stock = Stock.TO_BUY)
+        assertEquals(6, StockRules.withUnitsToBuy(p, 6).unitsToBuy)
+        val home = StockRules.withUnitsToBuy(p.copy(stock = Stock.HAVE, quantity = 2, extraToBuy = 1), 4)
+        assertEquals(2 to 4, home.quantity to home.unitsToBuy)
+    }
+
+    @Test fun foodsWithoutValuesAreListed() {
+        val diet = Diet("d", "Dieta 1", listOf(Meal("Lanche", listOf(DietItem(ItemOrigin.PANTRY, "x", "Antigo", 40.0)))))
+        assertEquals(listOf("Antigo"), FoodCatalog(emptyMap(), emptyMap()).withoutValues(diet))
     }
 }

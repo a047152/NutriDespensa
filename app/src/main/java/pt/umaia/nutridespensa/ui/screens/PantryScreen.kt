@@ -1,5 +1,10 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import pt.umaia.nutridespensa.ui.DangerButton
+import pt.umaia.nutridespensa.ui.QuantityDialog
+import pt.umaia.nutridespensa.ui.SearchField
+import pt.umaia.nutridespensa.ui.nb
 import pt.umaia.nutridespensa.ui.scaledWidth
 import pt.umaia.nutridespensa.domain.Search
 import pt.umaia.nutridespensa.ui.listItem
@@ -66,7 +71,7 @@ import pt.umaia.nutridespensa.ui.fmtAmount
 fun productSubtitle(p: Product): String {
     val kcal = p.per100.kcal?.let { "${fmt(it, 0)} kcal" } ?: "? kcal"
     val prot = p.per100.protein?.let { " · Proteína ${fmt(it)} g" } ?: ""
-    return "$kcal$prot /100 g"
+    return "$kcal$prot /100 ${p.packageUnit}".nb()
 }
 
 /** O que falta comprar: "2 × 500 g (1 kg)", "500 g", "2 unidades" ou "1 unidade". */
@@ -75,9 +80,9 @@ fun toBuyText(p: Product): String =
 
 /** "500 g", "3 × 500 g (1,5 kg)", "3 unidades", ou null se não houver nada a dizer. */
 fun productAmountText(p: Product): String? {
-    val one = p.packageAmount?.let { fmtAmount(it, p.packageUnit) }
+    val one = p.packageAmount?.let { fmtAmount(it, p.packageUnit).nb() }
     return when {
-        one != null && p.quantity > 1 -> "${p.quantity} × $one (${fmtAmount(p.packageAmount * p.quantity, p.packageUnit)})"
+        one != null && p.quantity > 1 -> "${p.quantity} × $one (${fmtAmount(p.packageAmount * p.quantity, p.packageUnit)})".nb()
         one != null -> one
         p.quantity > 1 -> "${p.quantity} unidades"
         else -> null
@@ -96,6 +101,7 @@ fun PantryScreen(
 ) {
     var query by remember { mutableStateOf("") }
     var ranOut by remember { mutableStateOf<Product?>(null) }
+    var counting by remember { mutableStateOf<Product?>(null) }
     var deleting by remember { mutableStateOf<Product?>(null) }
     val filtered = products
         .filter { Search.matches(query, it.name, it.brand) }
@@ -107,9 +113,8 @@ fun PantryScreen(
                 EmptyState("A despensa está vazia. Lê o primeiro rótulo.") { PrimaryButton("+ Adicionar produto", onAdd) }
                 return@Column
             }
-            Field(
-                null, query, { query = it }, placeholder = "Pesquisar produto",
-                leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) },
+            SearchField(
+                query, { query = it }, placeholder = "Pesquisar produto",
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
             )
             Text((if (query.isBlank()) "" else "${filtered.size} de ") + "${products.size} ${if (products.size == 1) "produto" else "produtos"}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
@@ -122,19 +127,25 @@ fun PantryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(p.name + (p.brand?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodyMedium,
+                                Text((p.name + (p.brand?.let { " · $it" } ?: "")).nb(), style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold, color = Nd.Ink)
-                                productAmountText(p)?.let {
+                                // “12 unidades” repetia o número que está ao lado: só se mostra quando há um peso.
+                                if (p.packageAmount != null) productAmountText(p)?.let {
                                     Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.GreenDark)
                                 }
                                 // O que falta sincronizar aparece só na faixa “Sem rede”, para a linha não piscar a cada toque.
                                 Text(productSubtitle(p), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                                if (p.extraToBuy > 0) Text("Também na lista de compras (${p.extraToBuy})", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                             }
                             // Com 1 unidade o “−” fica apagado: para dizer que acabou há o carrinho.
                             RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.name}", enabled = p.quantity > 1) { onQuantity(p, -1) }
                             // Muda logo, sem animação: toca-se muitas vezes seguidas.
-                            Text("${p.quantity}", Modifier.width(scaledWidth(24)), style = MaterialTheme.typography.titleSmall, color = Nd.Ink,
-                                textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                            // Tocar no número deixa escrever a quantidade, em vez de carregar muitas vezes no “+”.
+                            Box(Modifier.width(scaledWidth(24)).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+                                .clickable(onClickLabel = "Escrever a quantidade", role = Role.Button) { counting = p }, contentAlignment = Alignment.Center) {
+                                Text("${p.quantity}", Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleSmall, color = Nd.Ink,
+                                    textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+                            }
                             RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.name}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
                             // Acabou: sai da despensa e vai para a lista de compras.
                             RowAction(R.drawable.ic_add_to_cart, "${p.name} acabou, adicionar à lista de compras") { ranOut = p }
@@ -158,6 +169,12 @@ fun PantryScreen(
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
     }
+    counting?.let { p ->
+        QuantityDialog("Quantos tens?", p.name, p.quantity, onDismiss = { counting = null }, max = StockRules.MAX) { n ->
+            counting = null
+            if (n != p.quantity) onQuantity(p, n - p.quantity)
+        }
+    }
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -166,7 +183,7 @@ fun PantryScreen(
                 Text("O produto sai da despensa, incluindo os valores nutricionais." +
                     if (p.extraToBuy > 0) " Também sai da lista de compras." else "")
             },
-            confirmButton = { TextButton(onClick = { deleting = null; onDelete(p) }) { Text("Apagar", color = Nd.Orange) } },
+            confirmButton = { DangerButton("Apagar", { deleting = null; onDelete(p) }) },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
         )
     }
@@ -193,5 +210,5 @@ private fun RowAction(icon: Int, description: String, tint: Color = Nd.Green, en
             .then(if (enabled) Modifier else Modifier.pointerInput(Unit) { detectTapGestures { } })
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(icon), contentDescription = description, tint = if (enabled) tint else Nd.Border) }
+    ) { Icon(painterResource(icon), contentDescription = description, tint = if (enabled) tint else Nd.Off) }
 }

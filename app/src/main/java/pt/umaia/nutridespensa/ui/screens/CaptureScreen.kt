@@ -1,5 +1,25 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.activity.compose.LocalActivity
+import pt.umaia.nutridespensa.ui.nb
+import pt.umaia.nutridespensa.ui.SearchField
+import pt.umaia.nutridespensa.ui.ErrorBox
+import pt.umaia.nutridespensa.ui.SectionLabel
+import pt.umaia.nutridespensa.ui.InfoBox
+import pt.umaia.nutridespensa.ui.EaseOut
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import pt.umaia.nutridespensa.ui.fmt
 import pt.umaia.nutridespensa.ui.Divider
 import pt.umaia.nutridespensa.domain.Search
@@ -37,7 +57,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import pt.umaia.nutridespensa.ui.LinkButton
 import pt.umaia.nutridespensa.ui.PrimaryButton
 import pt.umaia.nutridespensa.ui.SecondaryButton
 import pt.umaia.nutridespensa.ui.WarnBox
@@ -141,17 +160,21 @@ fun CaptureScreen(
     var hasPermission by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
-    var askedOnce by remember { mutableStateOf(false) }
+    // O Android deixou de perguntar (acontece depois de duas recusas): só se muda nas definições do telemóvel.
+    var blocked by rememberSaveable { mutableStateOf(false) }
+    val activity = LocalActivity.current
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        hasPermission = it; askedOnce = true
+        hasPermission = it
+        blocked = !it && activity != null && !activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
     }
     val haptics = LocalHapticFeedback.current
     var light by remember { mutableStateOf(false) }
     val hasLight = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH) }
-    LaunchedEffect(Unit) { if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA) }
 
     // Código que não deu resultado: fica guardado com o produto, para o reconhecer da próxima vez.
     var pendingBarcode by rememberSaveable { mutableStateOf<String?>(null) }
+    // Código cuja procura falhou. A câmara continua a vê-lo: sem isto procurava-o sem parar e o erro piscava.
+    var failedBarcode by remember { mutableStateOf<String?>(null) }
     val currentOnKnown by rememberUpdatedState(onKnownBarcode)
     val currentOnLabel by rememberUpdatedState(onLabelRead)
     val currentOnBarcode by rememberUpdatedState(onBarcodeFound)
@@ -190,8 +213,9 @@ fun CaptureScreen(
     val handlingBarcode = remember { AtomicBoolean(false) }
     // Escrever o código à mão, quando a câmara não o consegue ler.
     var typing by remember { mutableStateOf(false) }
+    var otherWays by remember { mutableStateOf(false) }
     var choosingGeneric by remember { mutableStateOf(false) }
-    val currentTyping by rememberUpdatedState(typing || choosingGeneric)
+    val currentTyping by rememberUpdatedState(typing || choosingGeneric || otherWays)
 
     /** Procura o código (lido pela câmara ou escrito à mão) no Open Food Facts. */
     fun lookupBarcode(code: String) {
@@ -199,6 +223,7 @@ fun CaptureScreen(
         // Já existe na despensa: soma a esse produto (o ecrã muda, por isso não se lê mais nada).
         if (currentOnKnown(code)) return
         pendingBarcode = code
+        failedBarcode = null
         scope.launch {
             if (!currentOnline) {
                 offlineBarcode = true
@@ -219,7 +244,7 @@ fun CaptureScreen(
                     mode = CaptureMode.LABEL
                 }
                 OpenFoodFacts.Lookup.NoNetwork -> { offlineBarcode = true; mode = CaptureMode.LABEL }
-                is OpenFoodFacts.Lookup.Error -> message = r.message
+                is OpenFoodFacts.Lookup.Error -> { message = r.message; failedBarcode = code }
             }
             handlingBarcode.set(false)
         }
@@ -237,7 +262,7 @@ fun CaptureScreen(
                 BarcodeReader.scanner.process(input)
                     .addOnSuccessListener { codes ->
                         val code = codes.firstOrNull()?.rawValue
-                        if (code != null && !currentTyping && !handlingBarcode.get()) {
+                        if (code != null && code != failedBarcode && !currentTyping && !handlingBarcode.get()) {
                             // Sente-se que já leu e pode-se baixar o telemóvel. Só uma vez por código.
                             if (code != pendingBarcode) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             lookupBarcode(code)
@@ -273,13 +298,13 @@ fun CaptureScreen(
         // Seletor Rótulo / Código de barras em pílula, como no desenho.
         Row(
             Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(50))
-                .border(1.5.dp, Nd.Green, RoundedCornerShape(50)),
+                .border(1.5.dp, Nd.Green, RoundedCornerShape(50)).selectableGroup(),
         ) {
             CaptureMode.entries.forEach { m ->
                 val on = mode == m
                 Box(
-                    Modifier.weight(1f).background(if (on) Nd.Green else Color.White)
-                        .clickable { mode = m; message = null; offlineBarcode = false; pendingBarcode = null }
+                    Modifier.weight(1f).heightIn(min = 48.dp).background(if (on) Nd.Green else Color.White)
+                        .selectable(selected = on, role = Role.Tab) { mode = m; message = null; offlineBarcode = false; pendingBarcode = null; failedBarcode = null }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -293,9 +318,11 @@ fun CaptureScreen(
             }
         }
 
+        val manual = { onManual(pendingBarcode) }
+        val gallery = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         Box(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(10.dp)).background(Color(0xFF26332A)),
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(10.dp))
+                .background(if (hasPermission) Color(0xFF26332A) else Color.White),
             contentAlignment = Alignment.Center,
         ) {
             if (hasPermission) {
@@ -309,6 +336,12 @@ fun CaptureScreen(
                         .fillMaxSize(if (mode == CaptureMode.LABEL) 0.78f else 0.3f)
                         .drawBehind {
                             drawRoundRect(
+                                // Por baixo do branco, para se ver também num rótulo claro.
+                                color = Color.Black.copy(alpha = 0.45f),
+                                cornerRadius = CornerRadius(4.dp.toPx()),
+                                style = Stroke(width = 4.dp.toPx()),
+                            )
+                            drawRoundRect(
                                 color = Color.White,
                                 cornerRadius = CornerRadius(4.dp.toPx()),
                                 style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))),
@@ -319,7 +352,7 @@ fun CaptureScreen(
                     Text(
                         if (mode == CaptureMode.LABEL) "Enquadra a tabela nutricional" else "Aponta para o código de barras",
                         color = Color.White, style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(10.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
                 if (hasLight) IconButton(
@@ -329,19 +362,23 @@ fun CaptureScreen(
                     Icon(painterResource(if (light) R.drawable.ic_flash_on else R.drawable.ic_flash_off),
                         contentDescription = if (light) "Desligar a luz" else "Ligar a luz", tint = Color.White)
                 }
-            } else if (!busy) {
-                Column(
-                    Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        "A app precisa da câmara para ler rótulos e códigos de barras. Também podes escrever o código de barras ou introduzir os valores à mão.",
-                        color = Color.White, style = MaterialTheme.typography.bodySmall,
-                    )
-                    PrimaryButton("Permitir câmara", { permissionLauncher.launch(Manifest.permission.CAMERA) })
-                    if (askedOnce) LinkButton("Abrir definições", {
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                    }, color = Color.White)
+            } else {
+                // Sem câmara não há nada para enquadrar: o espaço serve para explicar e para as outras formas.
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InfoBox {
+                        Text(if (mode == CaptureMode.LABEL) "Ler o rótulo com a câmara" else "Ler o código com a câmara",
+                            style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                        Text(if (blocked) "O acesso à câmara está desligado. Liga-o em Permissões, nas definições do telemóvel, ou usa uma das formas em baixo."
+                            else "A app usa a câmara só para ler rótulos e códigos de barras. Se preferires, usa uma das formas em baixo.",
+                            style = MaterialTheme.typography.bodySmall, color = Nd.Text)
+                        // O Android só pergunta depois deste toque, quando já se sabe para que serve.
+                        if (!blocked) PrimaryButton("Permitir câmara", { permissionLauncher.launch(Manifest.permission.CAMERA) }, Modifier.fillMaxWidth().padding(top = 4.dp))
+                        else PrimaryButton("Abrir definições do telemóvel", {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                        }, Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                    SectionLabel("Outras formas")
+                    OtherWays(onManual = manual, onGeneric = { choosingGeneric = true }, onGallery = gallery.takeIf { mode == CaptureMode.LABEL }, enabled = !busy)
                 }
             }
             // Por cima de tudo: também se vê com uma foto da galeria e sem acesso à câmara.
@@ -356,49 +393,84 @@ fun CaptureScreen(
                         color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton("Ler rótulo", { offlineBarcode = false; mode = CaptureMode.LABEL }, Modifier.weight(1f))
-                    SecondaryButton("À mão", { onManual(pendingBarcode) }, Modifier.weight(1f))
-                }
+                SecondaryButton("Introduzir à mão", manual, Modifier.fillMaxWidth())
             }
         }
-        message?.let {
-            Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-                WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) }
-            }
+        message?.let { ErrorBox(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) }
+        failedBarcode?.let { code ->
+            SecondaryButton("Tentar outra vez", { lookupBarcode(code) }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp), enabled = !busy)
         }
 
-        Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-            if (mode == CaptureMode.LABEL && hasPermission) {
-                // Botão de disparo: círculo com contorno verde.
-                Box(
-                    Modifier.size(64.dp).clip(CircleShape)
-                        .border(4.dp, if (busy) Nd.Border else Nd.Green, CircleShape)
-                        .clickable(enabled = !busy) { takePhoto() }
-                        .semantics { contentDescription = "Tirar foto" },
-                )
-            }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (mode == CaptureMode.LABEL && hasPermission) ShutterButton(enabled = !busy) { takePhoto() }
             if (mode == CaptureMode.BARCODE) SecondaryButton(
-                "Não lê? Escrever o código", { typing = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = !busy,
+                if (hasPermission) "Não lê? Escrever o código" else "Escrever o código", { typing = true }, Modifier.fillMaxWidth(), enabled = !busy,
             )
+            if (hasPermission) SecondaryButton("Outras formas", { otherWays = true }, Modifier.fillMaxWidth(), enabled = !busy)
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            LinkButton("Introduzir valores à mão", { onManual(pendingBarcode) })
-            if (mode == CaptureMode.LABEL) LinkButton(
-                "Escolher da galeria",
-                { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !busy,
-            )
-        }
-        LinkButton("Usar valores genéricos (tabela INSA)", { choosingGeneric = true },
-            Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp), enabled = !busy)
     }
-    if (choosingGeneric) GenericFoodSheet(generic, onDismiss = { choosingGeneric = false }) { choosingGeneric = false; onGeneric(it) }
+    if (otherWays) {
+        fun pick(action: () -> Unit) { otherWays = false; action() }
+        OtherWaysSheet(onDismiss = { otherWays = false }, onManual = { pick { onManual(pendingBarcode) } }, onGeneric = { pick { choosingGeneric = true } },
+            onGallery = if (mode == CaptureMode.LABEL) ({
+                pick { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            }) else null)
+    }
+    if (choosingGeneric) GenericFoodSheet(generic, onDismiss = { choosingGeneric = false },
+        onManual = { choosingGeneric = false; onManual(pendingBarcode) }) { choosingGeneric = false; onGeneric(it) }
     if (typing) BarcodeDialog(onDismiss = { typing = false }) { code -> typing = false; lookupBarcode(code) }
 }
+
+/** Botão de tirar a foto: anel verde com o centro cheio, que encolhe enquanto se carrega. */
+@Composable
+private fun ShutterButton(enabled: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.88f else 1f, tween(120, easing = EaseOut), label = "shutter")
+    val color = if (enabled) Nd.Green else Nd.Off
+    Box(
+        Modifier.size(68.dp).clip(CircleShape).border(4.dp, color, CircleShape)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Tirar foto" },
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(50.dp).graphicsLayer { scaleX = scale; scaleY = scale }.background(color, CircleShape)) }
+}
+
+/** As formas de adicionar um produto sem a câmara, cada uma com o que faz. */
+@Composable
+internal fun OtherWays(onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (() -> Unit)? = null, enabled: Boolean = true) {
+    @Composable
+    fun Way(icon: Int, title: String, text: String, onClick: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(painterResource(icon), contentDescription = null, tint = Nd.Green)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Nd.Muted)
+        }
+        Divider()
+    }
+    Column {
+        Way(R.drawable.ic_list, "Tabela INSA", "Valores genéricos, para fruta, legumes, carne ou peixe", onGeneric)
+        Way(R.drawable.ic_edit, "Introduzir à mão", "Copias os valores do rótulo", onManual)
+        if (onGallery != null) Way(R.drawable.ic_photo, "Escolher da galeria", "Lê uma foto do rótulo que já tenhas", onGallery)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OtherWaysSheet(onDismiss: () -> Unit, onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (() -> Unit)? = null) =
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Outras formas de adicionar", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() })
+            OtherWays(onManual, onGeneric, onGallery)
+        }
+    }
 
 /** Diz o que a app está a fazer e segura os toques enquanto não acaba. */
 @Composable
@@ -414,27 +486,37 @@ internal fun BusyOverlay(text: String) = Column(
 /** Escolher um alimento genérico da tabela INSA. Os valores ainda se confirmam no ecrã seguinte. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun GenericFoodSheet(foods: List<GenericFood>, onDismiss: () -> Unit, onPick: (GenericFood) -> Unit) {
+internal fun GenericFoodSheet(foods: List<GenericFood>, onDismiss: () -> Unit, onManual: (() -> Unit)? = null, onPick: (GenericFood) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val rows = foods.filter { Search.matches(query, it.name) }
+    val rows = Search.ranked(foods.filter { Search.matches(query, it.name) }, query) { it.name }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Tabela INSA", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+            Text("Tabela INSA", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() })
             Text("Valores genéricos, para alimentos sem rótulo, como fruta ou legumes.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-            Field(null, query, { query = it }, placeholder = "Pesquisar", leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) })
+            SearchField(query, { query = it })
             LazyColumn(Modifier.weight(1f, fill = false).heightIn(min = 240.dp, max = 420.dp)) {
-                items(rows, key = { it.id }) { f ->
+                foodGroups(rows, query, { it.category }, { it.id }) { f ->
                     Column(Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 10.dp)) {
-                        Text(f.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
-                        Text("${f.per100.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                        Text(f.name.nb(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                        Text("${f.per100.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     }
                     Divider()
                 }
                 if (rows.isEmpty()) item {
-                    Text("Nada encontrado.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    Text("Este alimento não está na tabela.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    if (onManual != null) SecondaryButton("Introduzir à mão", onManual, Modifier.fillMaxWidth())
                 }
             }
         }
+    }
+}
+
+/** Alimentos separados por grupo (Cereais, Carne, Fruta…). Ao pesquisar, uma lista só, com os mais prováveis em cima. */
+internal fun <T> LazyListScope.foodGroups(rows: List<T>, query: String, group: (T) -> String, id: (T) -> String, row: @Composable (T) -> Unit) {
+    if (query.isNotBlank()) { items(rows, key = id) { row(it) }; return }
+    rows.groupBy(group).forEach { (name, foods) ->
+        item(key = "grupo-$name") { SectionLabel(name, Modifier.padding(top = 14.dp, bottom = 2.dp)) }
+        items(foods, key = id) { row(it) }
     }
 }
 
@@ -443,6 +525,10 @@ internal fun GenericFoodSheet(foods: List<GenericFood>, onDismiss: () -> Unit, o
 private fun BarcodeDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    fun submit() {
+        error = BarcodeValidator.validate(code)
+        if (error == null) onConfirm(code)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Escrever o código de barras") },
@@ -451,15 +537,12 @@ private fun BarcodeDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
                 Text("Escreve todos os números que estão por baixo das barras.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                 Field(
                     "Código de barras", code, { t -> code = t.filter { it in '0'..'9' }.take(13); error = null },
-                    placeholder = "Ex.: 5601234567890", keyboardType = KeyboardType.Number, error = error,
+                    placeholder = "Ex.: 5601234567890", keyboardType = KeyboardType.Number, error = error, onDone = ::submit, autoFocus = true,
                 )
             }
         },
         confirmButton = {
-            TextButton(enabled = code.isNotEmpty(), onClick = {
-                error = BarcodeValidator.validate(code)
-                if (error == null) onConfirm(code)
-            }) { Text("Procurar") }
+            TextButton(enabled = code.isNotEmpty(), onClick = ::submit) { Text("Procurar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )

@@ -84,9 +84,9 @@ enum class Activity(val label: String, val factor: Double) {
 }
 
 enum class Goal(val label: String, val description: String) {
-    LOSE("Perder peso", "Défice de 15 % na energia"),
-    MAINTAIN("Manter", "Energia igual ao gasto estimado"),
-    GAIN("Ganhar músculo", "Excedente de 10 % e mais proteína"),
+    LOSE("Perder peso", "Comes 15 % menos do que gastas"),
+    MAINTAIN("Manter", "Comes o mesmo que gastas"),
+    GAIN("Ganhar músculo", "Comes 10 % mais do que gastas, com mais proteína"),
 }
 
 data class Profile(
@@ -210,6 +210,13 @@ data class Diet(
         meals.any { it.name.equals(name.trim(), ignoreCase = true) } -> "Já tens esta refeição"
         else -> null
     }
+
+    /** O mesmo ao mudar o nome da refeição [index]: pode ficar como estava. */
+    fun mealNameError(name: String, index: Int): String? =
+        copy(meals = meals.filterIndexed { i, _ -> i != index }).mealNameError(name)
+
+    fun renameMeal(index: Int, name: String): Diet =
+        if (mealNameError(name, index) != null) this else copy(meals = meals.mapIndexed { i, m -> if (i == index) m.copy(name = name.trim()) else m })
 
     fun addMeal(name: String): Diet =
         if (meals.size >= MAX_MEALS || mealNameError(name) != null) this else copy(meals = meals + Meal(name.trim()))

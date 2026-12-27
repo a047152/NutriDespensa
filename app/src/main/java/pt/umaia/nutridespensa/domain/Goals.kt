@@ -46,6 +46,12 @@ object GoalCalculator {
         return Targets(kcal = kcal, protein = protein, carbs = carbs, fat = fat, fiber = 25.0, salt = 5.0)
     }
 
+    /** As metas são as que a app calcula, ou foram mudadas à mão? */
+    fun isCalculated(p: Profile, g: Goal, t: Targets): Boolean {
+        val c = targets(p, g).toMap()
+        return t.toMap().all { (k, v) -> kotlin.math.abs(v - c.getValue(k)) < 0.05 }
+    }
+
     /** Energia que os gramas escritos dão, se se afastar mais de 10 % da meta de energia (null = batem certo). */
     fun energyMismatch(kcal: Double, protein: Double, carbs: Double, fat: Double): Double? =
         (protein * 4 + carbs * 4 + fat * 9).takeIf { kcal > 0 && kotlin.math.abs(it - kcal) > kcal * 0.10 }

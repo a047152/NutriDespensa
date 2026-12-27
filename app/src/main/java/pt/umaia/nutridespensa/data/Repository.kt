@@ -1,5 +1,7 @@
 package pt.umaia.nutridespensa.data
 
+import kotlinx.coroutines.tasks.await
+import pt.umaia.nutridespensa.domain.Search
 import pt.umaia.nutridespensa.domain.FoodCatalog
 import android.util.Log
 import com.google.firebase.firestore.DocumentSnapshot
@@ -95,7 +97,7 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
         val reg = products.addSnapshotListener(MetadataChanges.INCLUDE) { snap, err ->
             if (err != null) { Log.w(TAG, "products listener", err); return@addSnapshotListener }
             if (snap == null) return@addSnapshotListener
-            val list = snap.documents.mapNotNull(::parseProduct).sortedBy { it.name.lowercase() }
+            val list = snap.documents.mapNotNull(::parseProduct).sortedBy { Search.sortKey(it.name) }
             trySend(list to SyncInfo(list.count { it.pendingSync }, !snap.metadata.isFromCache))
         }
         awaitClose { reg.remove() }
@@ -239,6 +241,17 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
 
     fun deleteShoppingItem(id: String) {
         shopping.document(id).delete()
+    }
+
+    // ---------------- Apagar a conta ----------------
+
+    /** Apaga do servidor tudo o que é deste utilizador. O perfil é o último: se falhar a meio, pode repetir-se. */
+    suspend fun deleteEverything() {
+        for (c in listOf(products, diets, shopping))
+            c.get(com.google.firebase.firestore.Source.SERVER).await().documents.chunked(400).forEach { docs ->
+                db.batch().apply { docs.forEach { delete(it.reference) } }.commit().await()
+            }
+        userRef.delete().await()
     }
 
     companion object { private const val TAG = "NutriRepo" }

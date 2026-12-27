@@ -104,6 +104,11 @@ object StockRules {
     fun buyMore(p: Product, units: Int): Product =
         if (p.stock == Stock.TO_BUY) p else p.copy(extraToBuy = units.coerceIn(1, MAX), inCart = false)
 
+    /** Lista de compras: muda só as embalagens a comprar. */
+    fun withUnitsToBuy(p: Product, units: Int): Product = units.coerceIn(1, MAX).let {
+        if (p.stock == Stock.TO_BUY) p.copy(quantity = it) else p.copy(extraToBuy = it)
+    }
+
     /** Editar produto: quantos há em casa e quantos faltam comprar. Se não houver nenhum em casa, fica só por comprar. */
     fun withUnits(have: Int, toBuy: Int): Units =
         if (have > 0) Units(Stock.HAVE, have.coerceAtMost(MAX), toBuy.coerceIn(0, MAX))

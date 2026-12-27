@@ -1,5 +1,7 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.ErrorBox
+import androidx.compose.ui.autofill.ContentType
 import com.google.firebase.FirebaseTooManyRequestsException
 import android.content.Context
 import android.util.Log
@@ -112,24 +114,23 @@ fun RegisterScreen(
             // Os erros só aparecem ao sair de um campo já preenchido, ou ao carregar em “Criar conta”.
             Field(
                 label = "E-mail", value = email, onValueChange = { email = it; emailError = null },
-                placeholder = "ana@exemplo.pt", keyboardType = KeyboardType.Email, error = emailError,
+                placeholder = "ana@exemplo.pt", keyboardType = KeyboardType.Email, error = emailError, autofill = ContentType.NewUsername + ContentType.EmailAddress,
                 modifier = Modifier.onLeave { if (email.isNotBlank()) emailError = AccountRules.emailError(email) },
             )
             Field(
                 label = "Palavra-passe (mínimo ${AccountRules.MIN_PASSWORD} caracteres)", value = password,
                 onValueChange = { password = it; passwordError = null; confirmError = null },
-                password = true, error = passwordError,
+                password = true, error = passwordError, autofill = ContentType.NewPassword,
                 modifier = Modifier.onLeave { if (password.isNotEmpty()) passwordError = AccountRules.passwordError(password) },
             )
             Field(
                 label = "Confirmar palavra-passe", value = confirm, onValueChange = { confirm = it; confirmError = null },
-                password = true, error = confirmError, onDone = { if (!loading) submit() },
+                password = true, error = confirmError, autofill = ContentType.NewPassword, onDone = { if (!loading) submit() },
                 modifier = Modifier.onLeave { if (confirm.isNotEmpty()) confirmError = AccountRules.confirmError(password, confirm) },
             )
-            message?.let { WarnBox { Text(it, color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall) } }
-            PrimaryButton(if (loading) "A criar conta…" else "Criar conta", ::submit, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = !loading)
+            message?.let { ErrorBox(it) }
+            PrimaryButton(if (loading) "A criar conta…" else "Criar conta", ::submit, Modifier.fillMaxWidth().padding(top = 6.dp), enabled = !loading, loading = loading)
             LinkButton("Já tenho conta. Entrar", onBack, Modifier.align(Alignment.CenterHorizontally), enabled = !loading)
-            if (loading) CircularProgressIndicator(color = Nd.Green, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }

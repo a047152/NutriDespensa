@@ -26,7 +26,7 @@ import pt.umaia.nutridespensa.R
 import pt.umaia.nutridespensa.ui.theme.Nd
 
 /** Tempo mínimo do ecrã de arranque: o suficiente para se ver a logo e ler o nome. */
-const val SPLASH_MILLIS = 1200L
+const val SPLASH_MILLIS = 700L
 
 /**
  * Arranque da app: página branca com a logo. A logo está no mesmo sítio e tamanho do ecrã de abertura
@@ -36,7 +36,7 @@ const val SPLASH_MILLIS = 1200L
 fun SplashScreen(note: String? = null) {
     val name = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        name.animateTo(1f, tween(300, delayMillis = 250))
+        name.animateTo(1f, tween(200, delayMillis = 100))
     }
     Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
         Image(

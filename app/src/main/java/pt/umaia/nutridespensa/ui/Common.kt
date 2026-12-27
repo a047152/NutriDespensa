@@ -1,5 +1,25 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import kotlinx.coroutines.delay
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalDensity
@@ -113,6 +133,11 @@ fun fmtNutrient(n: Nutrient, v: Double) = if (n == Nutrient.KCAL) "${fmt(v, 0)} 
 fun fmtAmount(v: Double, unit: String): String =
     if (v >= 1000) "${fmt(v / 1000, 2)} ${if (unit == "ml") "L" else "kg"}" else "${fmt(v)} $unit"
 
+private val beforeUnit = Regex("(?<=\\d) (?=(?:g|kg|ml|L|kcal|cm)\\b|%)")
+
+/** Cola o número à unidade, para “30” e “g” nunca ficarem em linhas diferentes. */
+fun String.nb(): String = replace(beforeUnit, "\u00A0").replace("kcal /100", "kcal\u00A0/100")
+
 /** Converte texto escrito pelo utilizador ("6,2" ou "6.2") em número. */
 fun parseNum(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()
 
@@ -147,7 +172,8 @@ fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable 
             if (onBack != null) IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Nd.Ink)
             }
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.weight(1f), maxLines = 1)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.weight(1f).semantics { heading() },
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             actions()
         }
         HorizontalDivider(color = Nd.Divider)
@@ -156,7 +182,7 @@ fun AppTopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable 
 
 /** Ação em texto na barra superior (“Editar nome”, “1 de 2”). */
 @Composable
-fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Label, onClick: (() -> Unit)? = null) {
+fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Green, onClick: (() -> Unit)? = null) {
     if (onClick == null) Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Muted, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(horizontal = 10.dp))
     else TextButton(onClick = onClick) {
@@ -200,9 +226,9 @@ fun Modifier.pressScale(source: InteractionSource): Modifier {
 
 private val ButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 
-/** Botão principal: verde cheio, em pílula. */
+/** Botão principal: verde cheio, em pílula. Com [loading] mostra uma roda ao lado do texto. */
 @Composable
-fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false) {
     val source = remember { MutableInteractionSource() }
     Button(
         onClick = onClick, enabled = enabled, modifier = modifier.pressScale(source).heightIn(min = 46.dp),
@@ -212,7 +238,10 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
             containerColor = Nd.Green, contentColor = Color.White,
             disabledContainerColor = Nd.Divider, disabledContentColor = Nd.Muted,
         ),
-    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), color = Nd.Muted, strokeWidth = 2.dp)
+        Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+    }
 }
 
 /** Botão secundário: contorno verde, texto verde-escuro. */
@@ -223,7 +252,7 @@ fun SecondaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled:
         onClick = onClick, enabled = enabled, modifier = modifier.pressScale(source).heightIn(min = 44.dp),
         interactionSource = source,
         contentPadding = ButtonPadding,
-        border = BorderStroke(1.5.dp, if (enabled) Nd.Green else Nd.Border),
+        border = BorderStroke(1.5.dp, if (enabled) Nd.Green else Nd.Off),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.GreenDark, disabledContentColor = Nd.Muted),
         content = content,
     )
@@ -231,7 +260,7 @@ fun SecondaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled:
 
 @Composable
 fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
-    SecondaryButton(onClick, modifier, enabled) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    SecondaryButton(onClick, modifier, enabled) { Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
 
 /** Botão neutro (ex.: “Continuar com Google”): contorno cinzento, texto escuro. */
 @Composable
@@ -245,17 +274,23 @@ fun NeutralButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Nd.Ink, disabledContentColor = Nd.Muted),
     ) {
         if (leading != null) { leading(); Spacer(Modifier.width(10.dp)) }
-        Text(text, style = MaterialTheme.typography.labelLarge)
+        Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
 
 /** Ligação em texto verde (ex.: “Esqueci-me da palavra-passe”). */
 @Composable
-fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Nd.GreenDark) {
-    TextButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Nd.GreenDark,
+    contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = modifier, contentPadding = contentPadding) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = color)
     }
 }
+
+/** Botão das janelas que apaga ou faz perder alguma coisa: sempre vermelho. */
+@Composable
+fun DangerButton(text: String, onClick: () -> Unit, enabled: Boolean = true) =
+    TextButton(onClick = onClick, enabled = enabled) { Text(text, color = if (enabled) Nd.Red else Nd.Muted) }
 
 // ---------------------------------------------------------------- Campos
 
@@ -283,18 +318,47 @@ fun Field(
     warning: String? = null,
     error: String? = null,
     readOnly: Boolean = false,
-    /** Último campo de um formulário: a tecla final do teclado faz isto. */
+    /** Nomes começam com maiúscula. */
+    capitalize: Boolean = false,
+    /** O que o campo pede, para o telemóvel o poder preencher sozinho. */
+    autofill: ContentType? = null,
+    focus: FocusRequester? = null,
+    /** Último campo de um formulário: a tecla final do teclado faz isto. Sem isto, a tecla é “Seguinte”. */
     onDone: (() -> Unit)? = null,
+    /** Para onde vai a tecla “Seguinte”, se não for o campo que vem logo depois. */
+    onNext: (() -> Unit)? = null,
+    /** Mostra uma lupa na tecla final, em vez do visto. */
+    search: Boolean = false,
+    /** Janelas com um só campo: abre já com o teclado. */
+    autoFocus: Boolean = false,
+    /** Ao entrar no campo fica tudo selecionado: escrever substitui o que lá estava. */
+    selectAll: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val orange = warning != null || error != null
+    val tint = if (error != null) Nd.Red else if (warning != null) Nd.Orange else null
+    val fill = if (error != null) Nd.RedBg else if (warning != null) Nd.OrangeField else Color.White
     var showPassword by remember { mutableStateOf(false) }
+    // O cursor e a seleção guardam-se aqui; o texto é sempre o de quem chama, que o pode filtrar.
+    var state by remember { mutableStateOf(TextFieldValue(value)) }
+    val shown = state.copy(text = value)
+    SideEffect { if (shown.selection != state.selection || shown.composition != state.composition) state = shown }
+    var last by remember(value) { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) { if (focused && selectAll) state = state.copy(text = value, selection = TextRange(0, value.length)) }
+    val ownFocus = remember { FocusRequester() }
+    val requester = focus ?: ownFocus
+    if (autoFocus) LaunchedEffect(Unit) { requester.requestFocus() }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (label != null) Text(label, style = MaterialTheme.typography.labelSmall, color = Nd.Label)
         OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = shown,
+            onValueChange = { s ->
+                state = s
+                val changed = last != s.text
+                last = s.text
+                if (changed) onValueChange(s.text)
+            },
             singleLine = true,
             readOnly = readOnly,
             placeholder = placeholder?.let { { Text(it, color = Nd.Muted) } },
@@ -314,38 +378,79 @@ fun Field(
             isError = error != null,
             visualTransformation = if (password && !showPassword) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboardType,
-                imeAction = if (onDone != null) ImeAction.Done else ImeAction.Unspecified),
-            keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }),
+                capitalization = if (capitalize) KeyboardCapitalization.Sentences else KeyboardCapitalization.Unspecified,
+                imeAction = if (search) ImeAction.Search else if (onDone != null) ImeAction.Done else ImeAction.Next),
+            keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }, onSearch = onDone?.let { { it() } }, onNext = onNext?.let { { it() } }),
             textStyle = MaterialTheme.typography.bodyMedium.copy(color = Nd.Ink),
             shape = RoundedCornerShape(8.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                unfocusedBorderColor = if (orange) Nd.Orange else Nd.Border,
-                focusedBorderColor = if (orange) Nd.Orange else Nd.Green,
-                errorBorderColor = Nd.Orange,
-                unfocusedContainerColor = if (orange) Nd.OrangeField else Color.White,
-                focusedContainerColor = if (orange) Nd.OrangeField else Color.White,
-                errorContainerColor = Nd.OrangeField,
+                unfocusedBorderColor = tint ?: Nd.Border,
+                focusedBorderColor = tint ?: Nd.Green,
+                errorBorderColor = Nd.Red,
+                unfocusedContainerColor = fill,
+                focusedContainerColor = fill,
+                errorContainerColor = Nd.RedBg,
                 cursorColor = Nd.Green,
             ),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth()
+                .focusRequester(requester).onFocusChanged { focused = it.isFocused }
+                .then(if (autofill != null) Modifier.semantics { contentType = autofill } else Modifier),
         )
         val note = error ?: warning
-        if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = if (error != null) Nd.Orange else Nd.Label)
+        if (note != null) Text(note, style = MaterialTheme.typography.labelSmall, color = if (error != null) Nd.Red else Nd.Label)
     }
+}
+
+/** Campo de pesquisa, com um “X” para o limpar. */
+@Composable
+fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "Pesquisar") = Field(
+    null, query, onQuery, modifier, placeholder = placeholder, search = true,
+    // Os resultados já estão à vista: a lupa só fecha o teclado.
+    onDone = LocalFocusManager.current.let { { it.clearFocus() } },
+    leading = { Icon(Icons.Filled.Search, null, tint = Nd.Muted) },
+    trailing = if (query.isEmpty()) null else ({
+        IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Close, contentDescription = "Limpar pesquisa", tint = Nd.Muted) }
+    }),
+)
+
+/** Janela para mudar uma quantidade: com − e +, ou a escrever o número. */
+@Composable
+fun QuantityDialog(title: String, name: String, value: Int, onDismiss: () -> Unit, max: Int = 99, min: Int = 1, onSave: (Int) -> Unit) {
+    var text by remember { mutableStateOf("$value") }
+    val n = text.toIntOrNull()?.takeIf { it in min..max }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, color = Nd.Text)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StepButton("−", "Menos uma unidade", n != null && n > min) { text = "${n!! - 1}" }
+                    Field(null, text, { t -> text = t.filter(Char::isDigit).take(2) }, Modifier.weight(1f), keyboardType = KeyboardType.Number,
+                        onDone = { n?.let(onSave) }, autoFocus = true, selectAll = true)
+                    StepButton("+", "Mais uma unidade", n != null && n < max) { text = "${n!! + 1}" }
+                }
+                if (n == null) Text("Escreve um número de $min a $max.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
+            }
+        },
+        confirmButton = { TextButton(enabled = n != null, onClick = { onSave(n!!) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 // ---------------------------------------------------------------- Chips e etiquetas
 
 /** Chip em pílula; selecionado fica verde-claro com contorno verde. */
 @Composable
-fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+fun Pill(text: String, selected: Boolean, padding: Dp = 18.dp, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(50))
             .background(if (selected) Nd.GreenSoft else Color.White)
             .border(1.dp, if (selected) Nd.Green else Nd.Border, RoundedCornerShape(50))
-            .clickable(onClick = onClick)
+            // O leitor de ecrã diz qual está escolhida.
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 48.dp)
-            .padding(horizontal = 18.dp, vertical = 7.dp),
+            .padding(horizontal = padding, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = MaterialTheme.typography.labelMedium, color = if (selected) Nd.GreenDark else Nd.Text)
@@ -356,26 +461,30 @@ fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 fun scaledWidth(width: Int): Dp = with(LocalDensity.current) { width.sp.toDp() }
 
-/** Contador “−  2  +” para o número de embalagens. */
+/** Contador “−  2  +” para o número de embalagens. Tocar no número deixa escrevê-lo, numa janela com a pergunta [question]. */
 @Composable
-fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange = 1..99) {
-    @Composable
-    fun Step(symbol: String, description: String, target: Int) {
-        val on = target in range
+fun Stepper(value: Int, onChange: (Int) -> Unit, question: String, name: String, range: IntRange = 1..99) {
+    var typing by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StepButton("−", "Menos uma unidade", value - 1 in range) { onChange(value - 1) }
+        Box(Modifier.width(scaledWidth(32)).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = "Escrever a quantidade", role = Role.Button) { typing = true }, contentAlignment = Alignment.Center) {
+            Text("$value", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
+        }
+        StepButton("+", "Mais uma unidade", value + 1 in range) { onChange(value + 1) }
+    }
+    if (typing) QuantityDialog(question, name, value, onDismiss = { typing = false }, max = range.last, min = range.first) { typing = false; onChange(it) }
+}
+
+@Composable
+private fun StepButton(symbol: String, description: String, on: Boolean, onClick: () -> Unit) {
         Box(
             Modifier.size(48.dp).clip(RoundedCornerShape(50))
-                .border(1.5.dp, if (on) Nd.Green else Nd.Border, RoundedCornerShape(50))
-                .clickable(enabled = on) { onChange(target) }
+                .border(1.5.dp, if (on) Nd.Green else Nd.Off, RoundedCornerShape(50))
+                .clickable(enabled = on, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
-        ) { Text(symbol, style = MaterialTheme.typography.titleMedium, color = if (on) Nd.GreenDark else Nd.Border) }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Step("−", "Menos uma unidade", value - 1)
-        Text("$value", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, textAlign = TextAlign.Center,
-            maxLines = 1, softWrap = false, modifier = Modifier.width(scaledWidth(32)))
-        Step("+", "Mais uma unidade", value + 1)
-    }
+        ) { Text(symbol, style = MaterialTheme.typography.titleMedium, color = if (on) Nd.GreenDark else Nd.Off) }
 }
 
 /** Etiqueta em pílula com contorno (origem, estado na despensa, tipo de sugestão). */
@@ -425,6 +534,17 @@ fun WarnBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -
     )
 }
 
+/** Caixa vermelha para dizer que alguma coisa falhou. */
+@Composable
+fun ErrorBox(text: String, modifier: Modifier = Modifier) = Text(
+    text, color = Nd.RedText, style = MaterialTheme.typography.bodySmall,
+    modifier = modifier.fillMaxWidth()
+        .background(Nd.RedBg, RoundedCornerShape(10.dp))
+        .border(1.5.dp, Nd.Red, RoundedCornerShape(10.dp))
+        .padding(horizontal = 12.dp, vertical = 10.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite },
+)
+
 /** Caixa verde para dizer que correu bem (ex.: e-mail de recuperação enviado). */
 @Composable
 fun SuccessBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -452,7 +572,7 @@ fun WarnText(bold: String, rest: String) = Text(
 /** Título pequeno de secção (ex.: “Pequeno-almoço”, “Adicionar produto”). */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
-    Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Label, modifier = modifier)
+    Text(text, style = MaterialTheme.typography.labelMedium, color = Nd.Label, modifier = modifier.semantics { heading() })
 
 /**
  * Mantém a lista onde está quando a ordem ou o número de linhas ([keys]) muda. Sem isto, se a primeira linha
@@ -493,7 +613,7 @@ fun ThinBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
     LaunchedEffect(target) { shown = target }
     val width by animateFloatAsState(shown, tween(250, easing = EaseOut), label = "bar")
     Box(
-        modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Nd.Divider).drawBehind {
+        modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Nd.Track).drawBehind {
             if (width > 0f) drawRoundRect(color, size = Size((size.width * width).coerceAtLeast(size.height), size.height),
                 cornerRadius = CornerRadius(size.height / 2))
         }
@@ -502,7 +622,9 @@ fun ThinBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
 
 /** Linha “Proteína 92 / 110 g ............ Falta 18 g” com barra fina por baixo. */
 @Composable
-fun ProgressRow(label: String, value: Double, target: Double, unit: String, status: Status?, statusText: String? = null, barColor: Color? = null, statusColor: Color? = null) {
+fun ProgressRow(label: String, value: Double, target: Double, unit: String, status: Status?, statusText: String? = null, barColor: Color? = null, statusColor: Color? = null,
+    /** Linha que se abre: mostra uma seta, virada para cima quando está aberta. Null = não abre. */
+    expanded: Boolean? = null) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -519,6 +641,7 @@ fun ProgressRow(label: String, value: Double, target: Double, unit: String, stat
                 color = statusColor ?: StatusColors.of(status),
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
             )
+            if (expanded != null) ExpandArrow(expanded)
         }
         ThinBar(
             fraction = (if (target <= 0) 0.0 else value / target).toFloat(),
@@ -527,7 +650,30 @@ fun ProgressRow(label: String, value: Double, target: Double, unit: String, stat
     }
 }
 
+/** Seta de uma linha que se abre. */
+@Composable
+fun ExpandArrow(expanded: Boolean) {
+    val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(if (expanded) 200 else 150, easing = EaseOut), label = "arrow")
+    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = Nd.Muted,
+        modifier = Modifier.padding(start = 4.dp).size(20.dp).graphicsLayer { rotationZ = turn })
+}
+
 // ---------------------------------------------------------------- Outros
+
+/** Enquanto os dados não chegam. O texto só aparece se demorar, para não piscar. */
+@Composable
+fun LoadingScreen(title: String? = null) {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); late = true }
+    Column(Modifier.fillMaxSize()) {
+        if (title != null) AppTopBar(title)
+        if (late) Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = Nd.Green)
+            Text("A carregar…", style = MaterialTheme.typography.bodyMedium, color = Nd.Muted)
+        }
+    }
+}
 
 @Composable
 fun EmptyState(text: String, action: @Composable () -> Unit = {}) {

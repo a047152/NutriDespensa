@@ -1,5 +1,14 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.platform.LocalFocusManager
+import pt.umaia.nutridespensa.ui.nb
+import pt.umaia.nutridespensa.ui.LinkButton
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,7 +89,12 @@ import pt.umaia.nutridespensa.ui.theme.Nd
 fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = false,
     /** Há alterações por guardar? */
     onChanged: (Boolean) -> Unit = {},
+    /** Na primeira vez: sair, para quem entrou com a conta errada. */
+    onSignOut: (() -> Unit)? = null,
+    email: String? = null,
     onNext: (Profile) -> Unit) {
+    var leaving by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     var age by rememberSaveable { mutableStateOf(initial?.age?.toString() ?: "") }
     // Na primeira vez nada vem escolhido: um valor de origem passava despercebido e dava metas erradas.
     var sex by rememberSaveable { mutableStateOf(initial?.sex) }
@@ -103,16 +117,20 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
     val valid = ProfileValidator.validate(ageN, parseNum(height), parseNum(weight)) == null && sex != null && activity != null
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Perfil", onBack = onBack) { if (!editing) TopAction("1 de 2") }
+        AppTopBar("Perfil", onBack = onBack) {
+            if (!editing) TopAction("1 de 2")
+            if (onSignOut != null) TopAction("Sair") { leaving = true }
+        }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Text("Usamos estes dados só para calcular as tuas metas.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             Field("Idade", age, { age = it.filter(Char::isDigit).take(3) }, keyboardType = KeyboardType.Number,
                 error = if (ageLeft) ProfileValidator.ageError(ageN) else null, modifier = Modifier.onLeave { ageLeft = true })
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Sexo", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Pill("Feminino", sex == Sex.FEMALE) { sex = Sex.FEMALE }
                     Pill("Masculino", sex == Sex.MALE) { sex = Sex.MALE }
                 }
@@ -122,7 +140,7 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
                 Field("Altura (cm)", height, { height = it }, keyboardType = KeyboardType.Decimal,
                     error = if (heightLeft) ProfileValidator.heightError(parseNum(height)) else null,
                     modifier = Modifier.weight(1f).onLeave { heightLeft = true })
-                Field("Peso (kg)", weight, { weight = it }, keyboardType = KeyboardType.Decimal,
+                Field("Peso (kg)", weight, { weight = it }, keyboardType = KeyboardType.Decimal, onDone = { focusManager.clearFocus() },
                     error = if (weightLeft) ProfileValidator.weightError(parseNum(weight)) else null,
                     modifier = Modifier.weight(1f).onLeave { weightLeft = true })
             }
@@ -156,22 +174,29 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
                         style = MaterialTheme.typography.bodySmall, color = Nd.Text,
                     )
                 }
+                if (tried && !accepted) Text("Marca esta caixa para continuares.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
             }
         }
         PrimaryButton(
-            "Seguinte",
+            if (editing) "Guardar alterações" else "Seguinte",
             onClick = {
-                if (valid) onNext(Profile(ageN!!, sex!!, parseNum(height)!!, parseNum(weight)!!, activity!!))
+                if (valid && accepted) onNext(Profile(ageN!!, sex!!, parseNum(height)!!, parseNum(weight)!!, activity!!))
                 else { tried = true; ageLeft = true; heightLeft = true; weightLeft = true }
             },
-            enabled = accepted,
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
     }
+    if (leaving && onSignOut != null) AlertDialog(
+        onDismissRequest = { leaving = false },
+        title = { Text("Sair desta conta?") },
+        text = { Text((if (email != null) "Entraste com $email. " else "") + "O que escreveste aqui não fica guardado.") },
+        confirmButton = { TextButton(onClick = { leaving = false; onSignOut() }) { Text("Sair da conta") } },
+        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancelar") } },
+    )
 }
 
 @Composable
-private fun ChooseNote() = Text("Escolhe uma opção.", style = MaterialTheme.typography.labelSmall, color = Nd.Orange)
+private fun ChooseNote() = Text("Escolhe uma opção.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
 
 /** 03 Objetivo e metas — metas calculadas (Mifflin-St Jeor) e editáveis. */
 @Composable
@@ -206,14 +231,14 @@ fun GoalsScreen(
         if (fields.value != texts(GoalCalculator.targets(profile, goal))) switchingTo = g else recalc(g)
     }
 
-    // (chave, nome, prefixo, unidade)
+    // (chave, nome, unidade)
     val rows = listOf(
-        listOf("kcal", "Energia", "", "kcal"),
-        listOf("protein", "Proteína", "", "g"),
-        listOf("carbs", "Carboidratos", "", "g"),
-        listOf("fat", "Gordura", "", "g"),
-        listOf("fiber", "Fibra", "≥ ", "g"),
-        listOf("salt", "Sal", "≤ ", "g"),
+        listOf("kcal", "Energia", "kcal"),
+        listOf("protein", "Proteína", "g"),
+        listOf("carbs", "Carboidratos", "g"),
+        listOf("fat", "Gordura", "g"),
+        listOf("fiber", "Fibra (mín.)", "g"),
+        listOf("salt", "Sal (máx.)", "g"),
     )
     val parsed = fields.value.mapValues { parseNum(it.value) }
     val allValid = parsed.values.all { it != null && it > 0 }
@@ -225,7 +250,7 @@ fun GoalsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionLabel("Qual é o teu objetivo?")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Goal.entries.forEach { g ->
                     val selected = g == goal
                     Box(
@@ -233,7 +258,7 @@ fun GoalsScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selected) Nd.GreenSoft else Nd.Box)
                             .border(2.dp, if (selected) Nd.Green else Color.Transparent, RoundedCornerShape(10.dp))
-                            .clickable { choose(g) }
+                            .selectable(selected = selected, role = Role.RadioButton) { choose(g) }
                             .padding(8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -245,11 +270,13 @@ fun GoalsScreen(
                     }
                 }
             }
-            Text(goal.description, style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            Text(goal.description.nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
 
-            SectionLabel("Metas diárias (calculadas, podes editar)", Modifier.padding(top = 6.dp))
-            rows.forEach { (key, label, prefix, unit) ->
+            val calculated = fields.value == texts(GoalCalculator.targets(profile, goal))
+            SectionLabel(if (calculated) "Metas diárias (calculadas, podes editar)" else "Metas diárias (podes editar)", Modifier.padding(top = 6.dp))
+            rows.forEach { (key, label, unit) ->
                 val v = parsed[key]
+                val invalid = v == null || v <= 0
                 val range = GoalCalculator.reasonable[key]
                 val warn = v != null && range != null && v !in range
                 Row(
@@ -267,8 +294,9 @@ fun GoalsScreen(
                             onValueChange = { nv -> input = nv; fields.value = fields.value + (key to nv.text) },
                             singleLine = true,
                             suffix = { Text(unit) },
-                            isError = v == null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            isError = invalid,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { if (!invalid) editingKey = null }),
                             textStyle = MaterialTheme.typography.bodyMedium,
                             shape = RoundedCornerShape(8.dp),
                             colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Nd.Border, focusedBorderColor = Nd.Green),
@@ -276,13 +304,15 @@ fun GoalsScreen(
                         )
                     } else {
                         Text(
-                            "$prefix${v?.let { fmt(it, if (it >= 10) 0 else 1) } ?: "?"} $unit",
+                            "${v?.let { fmt(it, if (it >= 10) 0 else 1) } ?: "?"} $unit".nb(),
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = Nd.Ink,
                         )
                         Icon(Icons.Filled.Edit, null, Modifier.padding(start = 10.dp).size(18.dp), tint = Nd.Muted)
                     }
                 }
-                if (warn && range != null) Text(
+                // O botão de guardar fica apagado enquanto houver uma meta destas: aqui diz porquê.
+                if (invalid) Text("Escreve um número maior do que 0.", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.labelSmall, color = Nd.Red)
+                else if (warn) Text(
                     "Fora do intervalo habitual (${fmt(range.start, 0)}–${fmt(range.endInclusive, 0)} $unit). Podes guardar na mesma.",
                     color = StatusColors.warning, style = MaterialTheme.typography.bodySmall,
                 )
@@ -293,8 +323,10 @@ fun GoalsScreen(
                 Text("A proteína, os carboidratos e a gordura dão cerca de ${fmt(it, 0)} kcal, ${if (it > kcal) "mais" else "menos"} do que a meta de energia. Podes guardar na mesma.",
                     color = StatusColors.warning, style = MaterialTheme.typography.bodySmall)
             }
+            if (!calculated)
+                LinkButton("Repor valores calculados", { recalc(goal) }, contentPadding = PaddingValues(vertical = 8.dp))
             Text(
-                "Gasto estimado: ${fmt(GoalCalculator.tdee(profile), 0)} kcal (Mifflin-St Jeor × atividade).",
+                "Gastas cerca de ${fmt(GoalCalculator.tdee(profile), 0)} kcal por dia, pelo teu perfil (fórmula de Mifflin-St Jeor).".nb(),
                 style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
             )
         }

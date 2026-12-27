@@ -20,19 +20,27 @@ object Nd {
     /** Texto secundário. */
     val Muted = Color(0xFF5B665E)
 
-    /** Contorno de campos e chips. */
-    val Border = Color(0xFFB9C2BA)
+    /** Contorno de campos e chips (contraste 3,6 no branco). */
+    val Border = Color(0xFF7F8A82)
+    /** Contornos e ícones apagados. */
+    val Off = Color(0xFFB9C2BA)
+    /** Fundo das barras de progresso: vê-se no branco e nas caixas cinzentas. */
+    val Track = Color(0xFFC6CEC7)
     /** Linhas divisórias. */
     val Divider = Color(0xFFE1E6E1)
     /** Caixas cinzentas (cartões, blocos de informação). */
     val Box = Color(0xFFECEEEB)
-    val Page = Color(0xFFF6F7F5)
 
-    /** Laranja: falta, excesso, avisos e campos por confirmar. */
-    val Orange = Color(0xFFC2611F)
+    /** Laranja: falta, excesso, avisos e campos por confirmar. Lê-se em letra pequena, também nas caixas cinzentas. */
+    val Orange = Color(0xFFA34A10)
     val OrangeText = Color(0xFF7A3A0E)
     val OrangeBg = Color(0xFFFFF1E5)
     val OrangeField = Color(0xFFFFF6EF)
+
+    /** Vermelho: só para erros e para apagar. */
+    val Red = Color(0xFFB3261E)
+    val RedText = Color(0xFF8C1D18)
+    val RedBg = Color(0xFFFDEDEB)
 
     /** Faixa “Sem rede”. */
     val OfflineBg = Color(0xFFEEF1F5)

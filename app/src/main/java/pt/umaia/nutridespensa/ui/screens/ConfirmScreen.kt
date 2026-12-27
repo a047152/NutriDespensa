@@ -1,5 +1,12 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.platform.LocalFocusManager
+import pt.umaia.nutridespensa.ui.DangerButton
+import pt.umaia.nutridespensa.ui.nb
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.saveable.rememberSaveable
 import pt.umaia.nutridespensa.ui.InfoBox
 import pt.umaia.nutridespensa.ui.addAgainTo
@@ -115,6 +122,12 @@ fun ConfirmScreen(
     LaunchedEffect(open.keys) { delay(700); settled = open.keys }
     val pending = open.filterKeys { it in settled }
     val missingRequired = NutrientValidator.required.filter { draft.values[it] == null }
+    // Ao tocar em Guardar com alguma coisa em falta, marca o que falta e leva ao primeiro campo.
+    var tried by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val nameFocus = remember { FocusRequester() }
+    val packageFocus = remember { FocusRequester() }
+    val valueFocus = remember { Nutrient.entries.associateWith { FocusRequester() } }
     val canSave = draft.name.isNotBlank() && !blocked && missingRequired.isEmpty() && !packageInvalid
 
     fun setValue(n: Nutrient, text: String) {
@@ -123,8 +136,24 @@ fun ConfirmScreen(
         onChange { it.copy(values = it.values.with(n, v), confirmed = it.confirmed - n) }
     }
 
+    fun submit() {
+        if (canSave) return onSave()
+        tried = true
+        settled = open.keys
+        when {
+            draft.name.isBlank() -> nameFocus.requestFocus()
+            packageInvalid -> packageFocus.requestFocus()
+            else -> Nutrient.entries.firstOrNull { it in missingRequired || (blocked && it in open) }?.let { valueFocus.getValue(it).requestFocus() }
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        AppTopBar(if (draft.editingId != null) "Editar produto" else "Confirmar valores", onBack = onBack)
+        AppTopBar(when {
+            draft.editingId != null -> "Editar produto"
+            // Só há valores para confirmar quando a app os foi buscar à foto ou ao código.
+            draft.source == Source.LABEL || draft.source == Source.OFF -> "Confirmar valores"
+            else -> "Novo produto"
+        }, onBack = onBack)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -154,7 +183,8 @@ fun ConfirmScreen(
                     Text("O rótulo parece ter só valores por porção. A app guarda tudo por 100 g.",
                         color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Field("Porção (g)", portion, { portion = it }, keyboardType = KeyboardType.Decimal, modifier = Modifier.width(110.dp))
+                        Field("Porção (g)", portion, { portion = it }, keyboardType = KeyboardType.Decimal, modifier = Modifier.width(110.dp),
+                            onDone = { focusManager.clearFocus() })
                         SecondaryButton(
                             "Converter para 100 g",
                             enabled = (parseNum(portion) ?: 0.0) > 0,
@@ -169,21 +199,29 @@ fun ConfirmScreen(
             }
 
             Field("Nome", draft.name, { v -> nameTouched = true; onChange { it.copy(name = v) } },
-                error = if (nameTouched && draft.name.isBlank()) "Falta o nome" else null,
+                capitalize = true, focus = nameFocus,
+                error = if ((nameTouched || tried) && draft.name.isBlank()) "Falta o nome" else null,
                 modifier = Modifier.onLeave { nameTouched = true })
-            Field("Marca (opcional)", draft.brand ?: "", { v -> onChange { it.copy(brand = v) } })
+            Field("Marca (opcional)", draft.brand ?: "", { v -> onChange { it.copy(brand = v) } }, capitalize = true)
 
             // Peso da embalagem (detetado ou escrito) e número de embalagens iguais.
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field(
                     "Peso da embalagem (opcional)", packageText, { t -> packageText = t; setPackage(t, measure) },
-                    keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f),
+                    keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f), focus = packageFocus,
+                    // Salta a lista de medidas, que não se escreve.
+                    onNext = { valueFocus.getValue(Nutrient.KCAL).requestFocus() },
                 )
                 // Mudar a medida mantém o número escrito: "1" com kg passa a ser 1 kg.
                 MeasureDropdown(measure, { m -> measure = m; setPackage(packageText, m) }, Modifier.width(110.dp))
             }
-            if (packageInvalid) Text("Escreve um peso válido ou deixa vazio.", style = MaterialTheme.typography.labelSmall, color = Nd.Orange)
+            if (packageInvalid) Text("Escreve um peso válido ou deixa vazio.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
             else if (draft.packageDetected) Text("Peso detetado. Confirma se está certo.", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+            // Vem antes da quantidade, porque muda a pergunta. Só num produto novo: ao editar bastam as duas quantidades.
+            if (draft.editingId == null) Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
+                Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
+            }
             if (draft.editingId != null) {
                 // Ao editar, as duas quantidades dizem tudo: com 0 em casa, o produto fica só na lista de compras.
                 Units("Quantos tens?", draft.unitsAtHome, draft, (if (draft.unitsToBuy > 0) 0 else 1)..StockRules.MAX) { n ->
@@ -196,7 +234,8 @@ fun ConfirmScreen(
                 onChange { it.copy(quantity = n) }
             }
 
-            SectionLabel("Valores por 100 ${draft.packageUnit}", Modifier.padding(top = 4.dp))
+            Text("Valores por 100 ${draft.packageUnit}".nb(), style = MaterialTheme.typography.titleMedium, color = Nd.Ink,
+                modifier = Modifier.padding(top = 14.dp).semantics { heading() })
             // Pela ordem do rótulo, com os saturados ao lado da gordura e os açúcares ao lado dos carboidratos.
             (listOf(listOf(Nutrient.KCAL)) + (Nutrient.entries - Nutrient.KCAL).chunked(2)).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -211,6 +250,10 @@ fun ConfirmScreen(
                                 suffix = n.unit,
                                 keyboardType = KeyboardType.Decimal,
                                 warning = issue?.let { NutrientValidator.reason(n, draft.values) },
+                                error = if (tried && n in missingRequired) (if (texts[n].isNullOrBlank()) "Falta o valor" else "Escreve um número") else null,
+                                focus = valueFocus.getValue(n),
+                                // O último só fecha o teclado: guardar é sempre no botão.
+                                onDone = if (n == Nutrient.entries.last()) ({ focusManager.clearFocus() }) else null,
                             )
                             if (issue == FieldIssue.SUSPICIOUS) LinkButton("Está certo", { onChange { it.copy(confirmed = it.confirmed + n) } })
                         }
@@ -218,27 +261,21 @@ fun ConfirmScreen(
                 }
             }
 
-            // Só num produto novo: ao editar bastam as duas quantidades.
-            if (draft.editingId == null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
-                Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
-            }
-
             if (draft.source == Source.LABEL && draft.editingId == null) {
                 SecondaryButton("Repetir foto", onRetakePhoto, Modifier.fillMaxWidth())
             }
         }
 
+        val missing = missingRequired.size + if (draft.name.isBlank()) 1 else 0
         val label = when {
             blocked && pending.isNotEmpty() -> "Guardar (falta confirmar ${pending.size})"
-            missingRequired.isNotEmpty() -> "Guardar (faltam ${missingRequired.size} valores)"
-            draft.name.isBlank() -> "Guardar (falta o nome)"
+            missing > 0 -> if (missing == 1) "Guardar (falta 1 campo)" else "Guardar (faltam $missing campos)"
             packageInvalid -> "Guardar (corrige o peso)"
             draft.editingId != null -> "Guardar alterações"
             draft.stock == Stock.TO_BUY -> "Guardar na lista de compras"
             else -> "Guardar na despensa"
         }
-        PrimaryButton(label, onSave, Modifier.fillMaxWidth().padding(16.dp), enabled = canSave)
+        PrimaryButton(label, ::submit, Modifier.fillMaxWidth().padding(16.dp))
     }
 }
 
@@ -249,21 +286,22 @@ private fun Units(question: String, units: Int, draft: ProductDraft, range: IntR
         Column(Modifier.weight(1f)) {
             Text(question, style = MaterialTheme.typography.bodyMedium, color = Nd.Ink)
             draft.packageAmount?.takeIf { units > 0 }?.let {
-                Text("Total: ${fmtAmount(it * units, draft.packageUnit)}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                Text("Total: ${fmtAmount(it * units, draft.packageUnit)}".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             }
         }
-        Stepper(units, onChange, range)
+        Stepper(units, onChange, question, draft.name, range)
     }
 }
 
 /** Aviso ao sair do formulário com alterações por guardar. */
 @Composable
-internal fun LeaveFormDialog(onStay: () -> Unit, onLeave: () -> Unit, text: String = "O que escreveste neste produto perde-se.") = AlertDialog(
+internal fun LeaveFormDialog(onStay: () -> Unit, onLeave: () -> Unit, text: String = "O que escreveste neste produto perde-se.",
+    stay: String = "Continuar a editar") = AlertDialog(
     onDismissRequest = onStay,
     title = { Text("Sair sem guardar?") },
     text = { Text(text) },
-    confirmButton = { TextButton(onClick = onLeave) { Text("Sair", color = Nd.Orange) } },
-    dismissButton = { TextButton(onClick = onStay) { Text("Continuar a editar") } },
+    confirmButton = { DangerButton("Sair", onLeave) },
+    dismissButton = { TextButton(onClick = onStay) { Text(stay) } },
 )
 
 /** Lista de medidas do peso da embalagem: g, kg, ml, L. */

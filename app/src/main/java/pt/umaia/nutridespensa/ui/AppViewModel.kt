@@ -1,5 +1,15 @@
 package pt.umaia.nutridespensa.ui
 
+import kotlinx.coroutines.withTimeout
+import pt.umaia.nutridespensa.domain.GoalCalculator
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.launch
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.AuthCredential
+import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.FirebaseNetworkException
+import android.util.Log
 import pt.umaia.nutridespensa.data.ItemOrigin
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -83,8 +93,11 @@ data class ProductDraft(
 /** O que falta corrigir ou confirmar: valores não lidos no rótulo e valores suspeitos, lidos ou escritos à mão. */
 fun ProductDraft.openIssues(): Map<Nutrient, FieldIssue> = NutrientValidator.issues(values).filter { (n, issue) ->
     // Num formulário à mão, um campo vazio só ainda não foi preenchido.
-    if (issue == FieldIssue.NOT_READ) n in issues else n !in confirmed
+    if (issue == FieldIssue.NOT_READ) n in issues else n !in confirmed && !officialValue(n)
 }
+
+/** Valor da tabela INSA que ninguém mudou: é oficial, não se põe em dúvida. */
+private fun ProductDraft.officialValue(n: Nutrient) = source == Source.INSA && savedValues != null && values[n] == savedValues[n]
 
 /** Embalagens em casa e por comprar, tal como se mostram ao editar. */
 val ProductDraft.unitsAtHome get() = if (stock == Stock.HAVE) quantity else 0
@@ -122,6 +135,15 @@ data class SuggestionSession(
     val ignored: Set<String> = emptySet(),
 ) {
     val hasChanges get() = changes.isNotEmpty()
+    /** Alimentos que entraram pelas sugestões aplicadas. */
+    val chosen get() = working.allItems.map { it.origin to it.refId }.toSet() - original.allItems.map { it.origin to it.refId }.toSet()
+
+    companion object {
+        /** Continua a sessão [current] se for desta dieta e ela não tiver mudado; senão recomeça, para não gravar uma versão antiga por cima. */
+        fun of(current: SuggestionSession?, diet: Diet): SuggestionSession =
+            if (current != null && current.original.id == diet.id && current.original.meals == diet.meals && current.original.name == diet.name) current
+            else SuggestionSession(diet, diet)
+    }
 }
 
 /** Estado de sessão: null = a carregar, depois o utilizador (ou ausência dele). */
@@ -167,6 +189,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val repoFlow = firebaseUser.map { u -> u?.let { Repository(it.uid) }.also { repo = it } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, auth.currentUser?.let { Repository(it.uid) })
 
+    /** Os dados já chegaram? Até lá mostra-se “A carregar…” em vez de “A despensa está vazia”. */
+    private val _productsReady = MutableStateFlow(false)
+    val productsReady = _productsReady.asStateFlow()
+    private val _dietsReady = MutableStateFlow(false)
+    val dietsReady = _dietsReady.asStateFlow()
+
     val session: StateFlow<Session> = repoFlow.flatMapLatest { r ->
         val u = firebaseUser.value
         if (r == null || u == null) flowOf(Session.SignedOut)
@@ -180,11 +208,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val products: StateFlow<List<Product>> = repoFlow.flatMapLatest { r ->
-        r?.products()?.onEach { markSync(it.second, productsPending) }?.map { it.first } ?: flowOf(emptyList())
+        _productsReady.value = false
+        r?.products()?.onEach { markSync(it.second, productsPending); _productsReady.value = true }?.map { it.first } ?: flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val diets: StateFlow<List<Diet>> = repoFlow.flatMapLatest { r ->
-        r?.diets()?.onEach { markSync(it.second, dietsPending) }?.map { it.first } ?: flowOf(emptyList())
+        _dietsReady.value = false
+        r?.diets()?.onEach { markSync(it.second, dietsPending); _dietsReady.value = true }?.map { it.first } ?: flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val manualShopping: StateFlow<List<ManualShoppingItem>> = repoFlow.flatMapLatest { r ->
@@ -217,6 +247,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         r.saveProfile(profile, firebaseUser.value?.email)
         r.saveGoal(goal, targets)
         pendingProfile = null
+    }
+
+    /** Guarda só o perfil, a partir das Definições. Com [recalculate] refaz também as metas. */
+    fun saveProfile(profile: Profile, recalculate: Boolean) {
+        val r = repo ?: return
+        r.saveProfile(profile, firebaseUser.value?.email)
+        if (recalculate) userDoc.value?.goal?.let { r.saveGoal(it, GoalCalculator.targets(profile, it)) }
     }
 
     // ---------------- Produto (06, 07, 08) ----------------
@@ -296,6 +333,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo?.saveStock(StockRules.changeQuantity(p, delta))
     }
 
+    /** Lista de compras: quantas embalagens se querem comprar. Devolve logo, sem abrir o formulário. */
+    fun setUnitsToBuy(p: Product, units: Int) = saveListed(StockRules.withUnitsToBuy(p, units))
+
     fun markRanOut(p: Product) = repo?.saveStock(StockRules.ranOut(p))
     fun deleteProduct(id: String) = repo?.deleteProduct(id)
     /** Anular: volta a gravar o produto tal como estava, com o mesmo id (as dietas que o usam continuam certas). */
@@ -310,6 +350,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val id = r.newDietId()
         r.saveDiet(Diet.empty(id, name))
         r.setActiveDiet(current ?: id)
+        return id
+    }
+
+    /** Copia uma dieta com outro nome. Não muda a dieta de hoje. Devolve o id da cópia. */
+    fun duplicateDiet(d: Diet, name: String): String? {
+        val r = repo ?: return null
+        val id = r.newDietId()
+        r.saveDiet(d.copy(id = id, name = name))
         return id
     }
 
@@ -368,27 +416,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A sessão que [openSuggestions] usaria para esta dieta, sem a abrir. */
-    fun sessionFor(diet: Diet): SuggestionSession {
-        val s = _suggestionSession.value
-        // Recomeça se for outra dieta, ou se ela mudou entretanto e ainda não havia alterações aplicadas.
-        val changedMeanwhile = s != null && !s.hasChanges && (s.original.meals != diet.meals || s.original.name != diet.name)
-        return if (s == null || s.original.id != diet.id || changedMeanwhile) SuggestionSession(diet, diet) else s
-    }
+    fun sessionFor(diet: Diet): SuggestionSession = SuggestionSession.of(_suggestionSession.value, diet)
 
     fun suggestions(): List<Suggestion> {
         val s = _suggestionSession.value ?: return emptyList()
         val targets = userDoc.value?.targets ?: return emptyList()
-        return SuggestionEngine(catalog.value, targets).suggest(s.working, s.ignored)
+        return SuggestionEngine(catalog.value, targets).suggest(s.working, s.ignored, chosen = s.chosen)
     }
 
-    fun apply(sg: Suggestion) {
-        val s = _suggestionSession.value ?: return
+    /** Aplica na cópia de trabalho. Devolve como anular. */
+    fun apply(sg: Suggestion): () -> Unit {
+        val s = _suggestionSession.value ?: return {}
         _suggestionSession.value = s.copy(working = sg.result, changes = s.changes + sg.changeText)
+        return { backTo(s) }
     }
 
-    fun ignore(sg: Suggestion) {
-        val s = _suggestionSession.value ?: return
+    /** Só anula se ainda se estiver a trabalhar na mesma dieta e ela não tiver sido guardada entretanto. */
+    private fun backTo(before: SuggestionSession) {
+        if (_suggestionSession.value?.original == before.original) _suggestionSession.value = before
+    }
+
+    fun ignore(sg: Suggestion): () -> Unit {
+        val s = _suggestionSession.value ?: return {}
         _suggestionSession.value = s.copy(ignored = s.ignored + sg.key)
+        return { backTo(s) }
+    }
+
+    /** Volta a mostrar as sugestões ignoradas, sem mexer nas que já foram aplicadas. */
+    fun restoreIgnored() {
+        val s = _suggestionSession.value ?: return
+        _suggestionSession.value = s.copy(ignored = emptySet())
     }
 
     fun undoSuggestions() {
@@ -465,9 +522,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Sessão ----------------
 
+    private val _deleting = MutableStateFlow(false)
+    /** A conta está a ser apagada: a app não deixa mexer em nada até acabar. */
+    val deleting = _deleting.asStateFlow()
+    private val _accountDeleted = MutableStateFlow(false)
+    val accountDeleted = _accountDeleted.asStateFlow()
+
+    private val _deleteError = MutableStateFlow<String?>(null)
+    val deleteError = _deleteError.asStateFlow()
+    fun showDeleteError(text: String?) { _deleteError.value = text }
+
+    /** A conta entra com palavra-passe? Se não, é só com o Google. */
+    fun usesPassword() = auth.currentUser?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
+
+    /**
+     * Apaga a conta e todos os dados. O Firebase exige uma entrada recente, por isso confirma primeiro quem é
+     * (palavra-passe ou Google): se isso falhar, não se apaga nada. O erro, se houver, fica em [deleteError].
+     */
+    fun deleteAccount(credential: AuthCredential) {
+        val user = auth.currentUser ?: return
+        val r = repo ?: return
+        if (_deleting.value) return
+        _deleting.value = true
+        viewModelScope.launch {
+            try {
+                user.reauthenticate(credential).await()
+                // Se a rede cair a meio, não fica preso para sempre.
+                withTimeout(60_000) { r.deleteEverything() }
+                user.delete().await()
+                _suggestionSession.value = null
+                pendingProfile = null
+                _accountDeleted.value = true
+                auth.signOut()
+            } catch (e: Exception) {
+                Log.w("NutriAuth", "delete account", e)
+                _deleteError.value = (when (e) {
+                    is FirebaseAuthInvalidCredentialsException ->
+                        (if (credential.provider == EmailAuthProvider.PROVIDER_ID) "Palavra-passe errada." else "Escolheste outra conta Google.") + " Não foi apagado nada."
+                    is FirebaseNetworkException -> "Sem rede. Liga-te à internet e tenta outra vez."
+                    is FirebaseTooManyRequestsException -> "Demasiadas tentativas. Espera uns minutos e tenta outra vez."
+                    else -> "Não foi possível apagar a conta. Tenta outra vez daqui a pouco."
+                })
+            } finally { _deleting.value = false }
+        }
+    }
+
     fun signOut() {
         _suggestionSession.value = null
         pendingProfile = null
+        _accountDeleted.value = false
         auth.signOut()
     }
 }

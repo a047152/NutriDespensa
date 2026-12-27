@@ -32,6 +32,8 @@ data class Suggestion(
     val mealIdx: Int? = null,
     /** Alimento da dieta que sai, para não haver duas propostas ao mesmo tempo para ele. */
     val replacedId: String? = null,
+    /** Refeição do alimento que não há em casa, para o cartão. O nome dele já está no título. */
+    val missingIn: String? = null,
 ) {
     /** A mesma sugestão de adicionar, mas com o alimento na refeição [index]. */
     fun inMeal(index: Int): Suggestion {
@@ -63,6 +65,7 @@ data class Suggestion(
  *
  * Regra 0 (sem stock): cada alimento da dieta que não há em casa é trocado pelo mais parecido nos
  * nutrientes ([Similarity]), primeiro na despensa e, se lá não houver nada parecido, na tabela genérica.
+ * Vale também para os alimentos da tabela INSA que não há em casa.
  * Aparece sempre, mesmo com as metas cumpridas. Ao ignorar, vem a opção seguinte (até [MAX_OPTIONS]).
  *
  * Regra 1 (faltas): para cada nutriente em falta, da maior falta relativa para a menor,
@@ -82,9 +85,9 @@ data class Suggestion(
  */
 class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Targets) {
 
-    fun suggest(diet: Diet, ignored: Set<String> = emptySet(), max: Int = 3): List<Suggestion> {
+    /** [chosen]: alimentos que entraram agora por uma sugestão; não se propõe logo outra troca para eles. */
+    fun suggest(diet: Diet, ignored: Set<String> = emptySet(), max: Int = 3, chosen: Set<Pair<ItemOrigin, String>> = emptySet()): List<Suggestion> {
         val checks = Analyzer.analyze(catalog.totals(diet), targets)
-        val substitutes = substitutes(diet, ignored)
         val out = mutableListOf<Suggestion>()
 
         val deficits = checks.filter { it.status == Status.MISSING }
@@ -116,15 +119,20 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             if (out.size >= max) break
             if (out.none { it.replacedId == s.replacedId || it.foodId == s.foodId }) out += s
         }
-        return substitutes + out
+        // Um alimento INSA que já tem uma troca que corrige uma meta não precisa de outra só por não haver em casa.
+        val swapped = out.filter { it.type == SuggestionType.REPLACE }.mapNotNull { it.replacedId }.toSet()
+        return substitutes(diet, ignored) { (it.origin to it.refId) in chosen || it.refId in swapped } + out
     }
 
     // ---------- Regra 0: alimentos que não há em casa ----------
 
-    private fun substitutes(diet: Diet, ignored: Set<String>): List<Suggestion> =
+    /** Produto da despensa que acabou: só a regra 0 trata dele. Os alimentos INSA continuam a ter as regras das metas. */
+    private fun ranOut(item: DietItem) = item.origin == ItemOrigin.PANTRY && catalog.isMissing(item)
+
+    private fun substitutes(diet: Diet, ignored: Set<String>, skip: (DietItem) -> Boolean): List<Suggestion> =
         diet.meals.flatMapIndexed { mi, meal ->
             meal.items.mapIndexedNotNull { ii, item ->
-                if (catalog.isMissing(item)) options(diet, mi, ii).firstOrNull { it.key !in ignored } else null
+                if (catalog.isMissing(item) && !skip(item)) options(diet, mi, ii).firstOrNull { it.key !in ignored } else null
             }
         }
 
@@ -145,7 +153,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
             .sortedWith(compareBy({ it.first.priority }, { it.second.difference }))
             .take(max)
             .map { (c, m) ->
-                val swap = "${item.name} ${fmt(item.grams)} g → ${c.name} ${fmt(m.grams)} g"
+                val swap = "${item.name} ${fmt(item.grams)} ${catalog.unit(item)} → ${c.name} ${fmt(m.grams)} ${c.unit}"
                 Suggestion(
                     type = SuggestionType.REPLACE,
                     title = swap,
@@ -155,18 +163,19 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
                     result = replaceAt(diet, mealIdx, itemIdx, DietItem(c.origin, c.id, c.name, m.grams)),
                     foodId = c.id,
                     reason = if (catalog.isMissing(item)) "Não tens ${item.name} em casa · ${meal.name}" else null,
+                    missingIn = if (catalog.isMissing(item)) meal.name else null,
                 )
             }
     }
 
     // ---------- Regra 1: faltas ----------
 
-    private data class Candidate(val origin: ItemOrigin, val id: String, val name: String, val per100: Nutrients, val label: String, val priority: Int)
+    private data class Candidate(val origin: ItemOrigin, val id: String, val name: String, val per100: Nutrients, val label: String, val priority: Int, val unit: String = "g")
 
     private fun candidates(): List<Candidate> {
         val pantry = catalog.products.values.map {
             val have = it.stock == Stock.HAVE
-            Candidate(ItemOrigin.PANTRY, it.id, it.name, it.per100, if (have) "Da despensa" else "Por comprar", if (have) 0 else 1)
+            Candidate(ItemOrigin.PANTRY, it.id, it.name, it.per100, if (have) "Da despensa" else "Por comprar", if (have) 0 else 1, it.packageUnit)
         }
         // Um alimento INSA que já é um produto aparece só uma vez, como produto.
         val generic = catalog.generic.values.filter { catalog.product(DietItem(ItemOrigin.INSA, it.id, it.name, 0.0)) == null }.map {
@@ -207,10 +216,10 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         val delta = c.per100.forGrams(grams)
         return Suggestion(
             type = SuggestionType.ADD,
-            title = "${c.name} · ${fmt(grams)} g",
+            title = "${c.name} · ${fmt(grams)} ${c.unit}",
             originLabel = c.label,
             effect = effectText(delta, primary = n),
-            changeText = "+ ${c.name}, ${fmt(grams)} g" + if (c.priority == 1) " (por comprar)" else "",
+            changeText = "+ ${c.name}, ${fmt(grams)} ${c.unit}" + if (c.priority == 1) " (por comprar)" else "",
             result = result,
             foodId = c.id,
             mealIdx = mealIdx,
@@ -237,7 +246,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         val (worst, _) = Analyzer.contributors(diet, catalog, n, 1).firstOrNull() ?: return null
         val worst100 = catalog.per100(worst) ?: return null
         // Se não há em casa, a regra 0 já trata deste alimento.
-        if (catalog.isMissing(worst)) return null
+        if (ranOut(worst)) return null
         // Na energia, as trocas já foram procuradas na regra 3; aqui só resta remover.
         val canReplace = n != Nutrient.KCAL
         val worstValue = worst100[n] ?: return null
@@ -290,10 +299,10 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         val delta = Totals() - worst100.forGrams(worst.grams)
         return Suggestion(
             type = SuggestionType.REMOVE,
-            title = "${worst.name} · ${fmt(worst.grams)} g",
-            originLabel = "Não encontrei alternativa na despensa",
+            title = "${worst.name} · ${fmt(worst.grams)} ${catalog.unit(worst)}",
+            originLabel = "Sem alternativa na despensa",
             effect = effectText(delta, primary = n),
-            changeText = "− ${worst.name}, ${fmt(worst.grams)} g",
+            changeText = "− ${worst.name}, ${fmt(worst.grams)} ${catalog.unit(worst)}",
             result = result,
             replacedId = worst.refId,
         )
@@ -307,7 +316,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
         val before = Analyzer.analyze(base, targets).associateBy { it.nutrient }
         return Analyzer.contributors(diet, catalog, Nutrient.KCAL, Int.MAX_VALUE).mapNotNull { (item, kcal) ->
             // Se não há em casa, a regra 0 já trata deste alimento.
-            if (catalog.isMissing(item)) return@mapNotNull null
+            if (ranOut(item)) return@mapNotNull null
             val original = catalog.per100(item) ?: return@mapNotNull null
             val (mealIdx, itemIdx) = locate(diet, item) ?: return@mapNotNull null
             val meal = diet.meals[mealIdx]
@@ -327,7 +336,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
                     val after = Analyzer.analyze(base - original.forGrams(item.grams) + new, targets)
                     fun worse(s: Status) = after.filter { it.status == s && before[it.nutrient]?.status != s }
                     if (worse(Status.EXCESS).isNotEmpty() || worse(Status.MISSING).any { it.nutrient == Nutrient.KCAL }) return@mapNotNull null
-                    val swap = "${item.name} ${fmt(item.grams)} g → ${c.name} ${fmt(grams)} g"
+                    val swap = "${item.name} ${fmt(item.grams)} ${catalog.unit(item)} → ${c.name} ${fmt(grams)} ${c.unit}"
                     val s = Suggestion(
                         type = SuggestionType.REPLACE,
                         title = swap,
@@ -414,7 +423,7 @@ class SuggestionEngine(private val catalog: FoodCatalog, private val targets: Ta
                 val sign = if (v > 0) "+" else "−"
                 val abs = kotlin.math.abs(v)
                 val num = if (n == Nutrient.KCAL || abs >= 10) abs.roundToInt().toString()
-                else String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.1f", abs)
+                else String.format(java.util.Locale.forLanguageTag("pt-PT"), "%.1f", abs).removeSuffix(",0")
                 parts += "$sign$num ${n.unit} ${n.label.lowercase()}".replace(" kcal energia", " kcal")
             }
             nutrients.forEach(::part)

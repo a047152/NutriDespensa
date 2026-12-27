@@ -1,5 +1,9 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import kotlinx.coroutines.delay
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -65,7 +69,8 @@ class MealDragState {
     var row = 0f
 
     /** Lugar onde fica a refeição se for largada agora. */
-    fun target(count: Int): Int? = from?.let { if (row <= 0f) it else floor((fingerY - top) / row).toInt().coerceIn(0, count - 1) }
+    fun target(count: Int): Int? = from?.let { targetOf(it, count) }
+    fun targetOf(from: Int, count: Int): Int = from.let { if (row <= 0f) it else floor((fingerY - top) / row).toInt().coerceIn(0, count - 1) }
 }
 
 /** Pega “=” de uma refeição. Também se move com ações do leitor de ecrã, sem arrastar. */
@@ -110,8 +115,19 @@ fun MealDragHandle(state: MealDragState, index: Int, count: Int, name: String, o
  */
 @Composable
 fun MealReorderOverlay(state: MealDragState, names: List<String>) {
-    val from = state.from ?: return
-    if (from !in names.indices) return
+    // Ao largar, a lista desvanece com a ordem que estava à vista, para não dar um salto.
+    val now = state.from
+    val held = remember { mutableStateOf<Pair<Int, List<String>>?>(null) }
+    if (now != null && held.value?.first != now) held.value = now to names
+    AnimatedVisibility(now != null, enter = fadeIn(tween(150, easing = EaseOut)), exit = fadeOut(tween(120))) {
+        held.value?.let { (from, shown) -> if (from in shown.indices) ReorderList(state, from, shown) }
+    }
+    // Só esquece depois de desaparecer: a próxima vez que se arrasta usa os nomes novos.
+    LaunchedEffect(now) { if (now == null) { delay(130); held.value = null } }
+}
+
+@Composable
+private fun ReorderList(state: MealDragState, from: Int, names: List<String>) {
     val haptics = LocalHapticFeedback.current
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
         val rowDp = min(56.dp, maxHeight / names.size)
@@ -121,7 +137,7 @@ fun MealReorderOverlay(state: MealDragState, names: List<String>) {
         val top = remember(from) { (state.startY - row / 2 - from * row).coerceIn(0f, room.coerceAtLeast(0f)) }
         state.top = top
         state.row = row
-        val target = state.target(names.size) ?: from
+        val target = state.targetOf(from, names.size)
         var last by remember(from) { mutableStateOf(from) }
         LaunchedEffect(target) {
             if (last != target) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

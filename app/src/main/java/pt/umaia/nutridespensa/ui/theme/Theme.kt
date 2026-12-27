@@ -32,14 +32,14 @@ private val Colors = lightColorScheme(
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color.White,
     surfaceContainer = Color.White,
-    surfaceContainerHigh = Nd.Page,
+    surfaceContainerHigh = Color.White,
     surfaceContainerHighest = Nd.Box,
     outline = Nd.Border,
     outlineVariant = Nd.Divider,
-    error = Nd.Orange,
+    error = Nd.Red,
     onError = Color.White,
-    errorContainer = Nd.OrangeBg,
-    onErrorContainer = Nd.OrangeText,
+    errorContainer = Nd.RedBg,
+    onErrorContainer = Nd.RedText,
 )
 
 private val AppShapes = Shapes(

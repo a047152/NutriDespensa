@@ -1,5 +1,7 @@
 package pt.umaia.nutridespensa
 
+import pt.umaia.nutridespensa.ui.screens.MOVE_DELAY_MILLIS
+import pt.umaia.nutridespensa.ui.nb
 import pt.umaia.nutridespensa.data.Meal
 import pt.umaia.nutridespensa.data.ItemOrigin
 import pt.umaia.nutridespensa.data.DietItem
@@ -120,9 +122,11 @@ class AccountAndListOrderTest {
         fun top(t: String) = rule.onNodeWithText(t).getUnclippedBoundsInRoot().top
         assertTrue(top("Abacate") < top("Brócolos"))
         rule.onNodeWithText("Abacate").performClick()
+        rule.mainClock.advanceTimeBy(MOVE_DELAY_MILLIS + 100)
         rule.waitForIdle()
         assertTrue(top("Abacate") > top("Pilhas"))
         rule.onNodeWithText("Abacate").performClick()
+        rule.mainClock.advanceTimeBy(MOVE_DELAY_MILLIS + 100)
         rule.waitForIdle()
         assertTrue(top("Abacate") < top("Brócolos"))
     }
@@ -205,7 +209,7 @@ class AccountAndListOrderTest {
             ShoppingScreen(listOf(diet), products, emptyList(), { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {},
                 generic = mapOf("r" to rice), onHaveAtHome = { products = listOf(StockRules.bought(it)) })
         } }
-        rule.onNodeWithText("As dietas pedem 150 g").assertIsDisplayed()
+        rule.onNodeWithText("A dieta pede 150 g".nb()).assertIsDisplayed()
         rule.onNodeWithContentDescription("Tirar Arroz branco da lista").performClick()
         rule.onNodeWithText("“Dieta 1”", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Já tenho").performClick()

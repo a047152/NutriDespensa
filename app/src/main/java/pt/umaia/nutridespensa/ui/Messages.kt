@@ -42,6 +42,16 @@ object MessageText {
 
     fun dietSaved(name: String): String = "Dieta “${short(name)}” guardada"
 
+    fun dietCopied(name: String): String = "“${short(name)}” criada"
+
+    fun suggestionApplied(title: String): String = "Aplicada: ${short(title)}"
+
+    fun suggestionIgnored(title: String): String = "Ignorada: ${short(title)}"
+
+    const val GOALS_SAVED = "Metas guardadas"
+    const val PROFILE_SAVED = "Perfil guardado"
+    const val PROFILE_SAVED_NEW_GOALS = "Perfil guardado e metas recalculadas"
+
     fun dietDeleted(name: String): String = "Dieta “${short(name)}” apagada"
 
     fun dietActive(name: String): String = "“${short(name)}” é a dieta de hoje"
@@ -82,10 +92,15 @@ class Messages(val host: SnackbarHostState, private val scope: CoroutineScope) {
     /** O mesmo para o que saiu da lista de compras: como repor cada um. */
     private val leftList = mutableListOf<() -> Unit>()
 
-    fun show(text: String) {
+    /** Tira a mensagem do ecrã: o seu “Anular” deixou de fazer sentido. */
+    fun clear() {
         job?.cancel()
         deleted.clear()
         leftList.clear()
+    }
+
+    fun show(text: String) {
+        clear()
         job = scope.launch { host.showSnackbar(text) }
     }
 

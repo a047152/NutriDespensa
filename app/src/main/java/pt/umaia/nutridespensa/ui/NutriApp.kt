@@ -1,5 +1,29 @@
 package pt.umaia.nutridespensa.ui
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.navigation.NavBackStackEntry
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import pt.umaia.nutridespensa.ui.screens.googleCredential
+import pt.umaia.nutridespensa.ui.screens.copyDietName
+import pt.umaia.nutridespensa.ui.screens.DietSavedDialog
+import pt.umaia.nutridespensa.domain.GoalCalculator
+import pt.umaia.nutridespensa.data.Profile
+import kotlinx.coroutines.launch
+import com.google.firebase.auth.EmailAuthProvider
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import android.util.Log
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
 import pt.umaia.nutridespensa.ui.screens.SignedOutScreens
@@ -36,7 +60,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -113,14 +136,34 @@ private data class Tab(val route: String, val label: String, val icon: @Composab
 private val tabs = listOf(
     Tab(Routes.HOME, "Início", { Icons.Filled.Home }),
     Tab(Routes.PANTRY, "Despensa", { ImageVector.vectorResource(R.drawable.ic_pantry) }),
-    Tab(Routes.DAYS, "Dieta", { Icons.Filled.DateRange }),
+    Tab(Routes.DAYS, "Dieta", { ImageVector.vectorResource(R.drawable.ic_restaurant) }),
     Tab(Routes.SHOPPING, "Lista", { Icons.Filled.ShoppingCart }),
     Tab(Routes.SETTINGS, "Definições", { Icons.Filled.Settings }),
 )
 
-/** Troca de página: a que sai desaparece depressa e a nova surge por cima, sem se misturarem. */
-private val pageEnter = fadeIn(tween(200, easing = EaseOut))
-private val pageExit = fadeOut(tween(90))
+private val tabRoutes = tabs.map { it.route }.toSet()
+
+private typealias PageScope = AnimatedContentTransitionScope<NavBackStackEntry>
+private fun PageScope.from() = initialState.destination.route
+private fun PageScope.to() = targetState.destination.route
+
+/*
+ * Troca de página. Abrir um ecrã desliza um pouco da direita e voltar atrás desliza da esquerda, para se perceber
+ * para onde se foi. Mudar de separador é o que mais se faz: só um desvanecer rápido.
+ */
+private val pageEnter: PageScope.() -> EnterTransition = {
+    if (to() in tabRoutes) fadeIn(tween(100))
+    else fadeIn(tween(200, easing = EaseOut)) + slideInHorizontally(tween(220, easing = EaseOut)) { it / 12 }
+}
+private val pageExit: PageScope.() -> ExitTransition = { fadeOut(tween(if (to() in tabRoutes) 60 else 90)) }
+private val pagePopEnter: PageScope.() -> EnterTransition = {
+    if (from() in tabRoutes) fadeIn(tween(100))
+    else fadeIn(tween(200, easing = EaseOut)) + slideInHorizontally(tween(200, easing = EaseOut)) { -it / 12 }
+}
+private val pagePopExit: PageScope.() -> ExitTransition = {
+    if (from() in tabRoutes) fadeOut(tween(60))
+    else fadeOut(tween(90)) + slideOutHorizontally(tween(150, easing = EaseOut)) { it / 12 }
+}
 
 /** Separador a que cada ecrã pertence. Ao adicionar ou editar um produto depende de onde se veio: ver [rememberCurrentTab]. */
 private fun tabFor(route: String?, suggestionsFrom: String): String? = when (route) {
@@ -183,6 +226,9 @@ private fun AppContent(vm: AppViewModel, session: Session, online: Boolean, pend
         // Desliza em vez de aparecer de repente, para não empurrar os botões debaixo do dedo.
         AnimatedVisibility(!online, enter = expandVertically(tween(200, easing = EaseOut)) + fadeIn(tween(200)),
             exit = shrinkVertically(tween(180, easing = EaseOut)) + fadeOut(tween(120))) { OfflineBanner(pending) }
+        val deleting by vm.deleting.collectAsStateWithLifecycle()
+        val deleted by vm.accountDeleted.collectAsStateWithLifecycle()
+        val deleteError by vm.deleteError.collectAsStateWithLifecycle()
         Box(Modifier.weight(1f)) {
             when (val s = session) {
                 Session.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -191,12 +237,34 @@ private fun AppContent(vm: AppViewModel, session: Session, online: Boolean, pend
                         if (!online) Text("A carregar o perfil. Na primeira entrada é preciso rede.", Modifier.padding(16.dp))
                     }
                 }
-                Session.SignedOut -> Box(Modifier.fillMaxSize().imePadding()) { SignedOutScreens(online) }
+                Session.SignedOut -> Box(Modifier.fillMaxSize().imePadding()) { SignedOutScreens(online, accountDeleted = deleted) }
                 is Session.SignedIn ->
                     if (s.doc?.onboarded == true) MainNav(vm, online, s)
                     else Box(Modifier.fillMaxSize().imePadding()) { Onboarding(vm, s) }
             }
+            if (deleting) DeletingAccount()
+            deleteError?.let { DeleteErrorDialog(it) { vm.showDeleteError(null) } }
         }
+    }
+}
+
+/** A conta não foi apagada: diz porquê. */
+@Composable
+private fun DeleteErrorDialog(text: String, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("A conta não foi apagada") },
+    text = { Text(text) },
+    confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+)
+
+/** Tapa a app enquanto a conta é apagada: nada se pode mudar a meio. */
+@Composable
+private fun DeletingAccount() {
+    BackHandler { }
+    Column(Modifier.fillMaxSize().background(Color.White).pointerInput(Unit) { detectTapGestures { } },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
+        CircularProgressIndicator(color = Nd.Green)
+        Text("A apagar a conta…", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
     }
 }
 
@@ -204,9 +272,9 @@ private fun AppContent(vm: AppViewModel, session: Session, online: Boolean, pend
 @Composable
 private fun Onboarding(vm: AppViewModel, s: Session.SignedIn) {
     val nav = rememberNavController()
-    NavHost(nav, startDestination = "profile", enterTransition = { pageEnter }, exitTransition = { pageExit }) {
+    NavHost(nav, startDestination = "profile", enterTransition = pageEnter, exitTransition = pageExit, popEnterTransition = pagePopEnter, popExitTransition = pagePopExit) {
         composable("profile") {
-            ProfileScreen(initial = vm.pendingProfile ?: s.doc?.profile, onBack = null) { p ->
+            ProfileScreen(initial = vm.pendingProfile ?: s.doc?.profile, onBack = null, onSignOut = { vm.signOut() }, email = s.user.email) { p ->
                 vm.pendingProfile = p
                 nav.navigate("goals")
             }
@@ -225,12 +293,23 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     val entry by nav.currentBackStackEntryAsState()
     var suggestionsFrom by rememberSaveable { mutableStateOf(Routes.HOME) }
     val currentTab = rememberCurrentTab(entry?.destination?.route, suggestionsFrom)
-    fun openSuggestions(diet: Diet, from: String, route: String = Routes.SUGGESTIONS) {
+    fun openSuggestions(diet: Diet, from: String) {
         suggestionsFrom = from
         vm.openSuggestions(diet)
-        nav.navigate(route)
+        nav.navigate(Routes.SUGGESTIONS)
     }
     val messages = rememberMessages()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val webClientId = stringResource(R.string.default_web_client_id)
+    // Dieta que se vai abrir já com a tabela INSA à vista.
+    var insaFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // Dieta que se vai abrir já a escolher outro alimento, para o lugar do que ficou sem valores.
+    var chooseOtherIn by rememberSaveable { mutableStateOf<String?>(null) }
+    // Depois de guardar as sugestões: o que ainda falta em casa.
+    var savedMissing by remember { mutableStateOf<List<String>?>(null) }
+    // Perfil mudado com metas escritas à mão: pergunta se é para as refazer.
+    var askGoals by remember { mutableStateOf<Profile?>(null) }
 
     // Sair do formulário de um produto: se houver alterações por guardar, pergunta primeiro.
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -242,6 +321,11 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     fun leaveSettingsForms(action: () -> Unit) {
         val unsaved = (profileChanged && isOpen(nav, Routes.EDIT_PROFILE)) || (goalsChanged && isOpen(nav, Routes.EDIT_GOALS))
         if (unsaved) leavingGoals = action else action()
+    }
+    // E as sugestões aplicadas que ainda não foram guardadas.
+    var leavingSuggestions by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leaveSuggestions(action: () -> Unit) {
+        if (vm.suggestionSession.value?.hasChanges == true && isOpen(nav, Routes.SUGGESTIONS)) leavingSuggestions = action else action()
     }
     var barHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
@@ -257,14 +341,33 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     val manual by vm.manualShopping.collectAsStateWithLifecycle()
     val lastSync by vm.lastSync.collectAsStateWithLifecycle()
     val pending by vm.pendingWrites.collectAsStateWithLifecycle()
+    val productsReady by vm.productsReady.collectAsStateWithLifecycle()
+    val dietsReady by vm.dietsReady.collectAsStateWithLifecycle()
+    val ready = productsReady && dietsReady
+
+    fun saveProfile(p: Profile, recalculate: Boolean) {
+        vm.saveProfile(p, recalculate)
+        messages.show(if (recalculate) MessageText.PROFILE_SAVED_NEW_GOALS else MessageText.PROFILE_SAVED)
+        nav.popBackStack(Routes.SETTINGS, inclusive = false)
+    }
+    /** Guarda, volta a onde as sugestões foram abertas e diz se ainda falta alguma coisa em casa. */
+    fun saveSuggestions(working: Diet) {
+        vm.saveSuggestionResult()
+        nav.popBackStack(Routes.SUGGESTIONS, inclusive = true)
+        vm.closeSuggestions()
+        val missing = catalog.missingNames(working)
+        if (missing.isEmpty()) messages.show(MessageText.dietSaved(working.name))
+        else { messages.clear(); savedMissing = missing }
+    }
 
     Column(Modifier.fillMaxSize()) {
         AboveKeyboard(barHeight) {
         NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.fillMaxSize(),
-            enterTransition = { pageEnter }, exitTransition = { pageExit }) {
+            enterTransition = pageEnter, exitTransition = pageExit, popEnterTransition = pagePopEnter, popExitTransition = pagePopExit) {
 
             composable(Routes.HOME) {
-                HomeScreen(
+                if (!ready) LoadingScreen("Início")
+                else HomeScreen(
                     diet = activeDiet, targets = targets, catalog = catalog,
                     onSuggestions = { d -> openSuggestions(d, Routes.HOME) },
                     onBuildDay = {
@@ -275,6 +378,10 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     onReadLabel = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onBarcode = { nav.navigate(Routes.capture(CaptureMode.BARCODE)) },
                     onShoppingList = { goToTab(nav, Routes.SHOPPING) },
+                    onManual = { vm.startManual(Stock.HAVE); nav.navigate(Routes.confirm(false)) },
+                    generic = vm.generic,
+                    onGeneric = { f -> vm.startFromGeneric(f, Stock.HAVE); nav.navigate(Routes.confirm(false)) },
+                    onChooseOther = { d -> chooseOtherIn = d.id; nav.navigate(Routes.day(d.id)) },
                 )
             }
 
@@ -283,26 +390,45 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     email = s.user.email, lastSync = lastSync, pendingWrites = pending,
                     onEditProfile = { nav.navigate(Routes.EDIT_PROFILE) },
                     onSignOut = { vm.signOut() },
+                    onEditGoals = { nav.navigate(Routes.EDIT_GOALS) },
+                    online = online,
+                    usesPassword = remember(s.user.uid) { vm.usesPassword() },
+                    onDeleteAccount = { password ->
+                        val email = s.user.email
+                        if (password != null && email != null) vm.deleteAccount(EmailAuthProvider.getCredential(email, password))
+                        else scope.launch {
+                            try {
+                                googleCredential(context, webClientId)?.let(vm::deleteAccount)
+                            } catch (_: GetCredentialCancellationException) {
+                            } catch (e: GetCredentialException) {
+                                Log.w("NutriAuth", "google reauth", e)
+                                vm.showDeleteError("Não foi possível confirmar a conta Google. Não foi apagado nada.")
+                            }
+                        }
+                    },
                 )
             }
             composable(Routes.EDIT_PROFILE) {
                 BackHandler { leaveSettingsForms { nav.popBackStack() } }
                 ProfileScreen(initial = doc.profile, onBack = { leaveSettingsForms { nav.popBackStack() } }, editing = true,
                     onChanged = { profileChanged = it }) { p ->
-                    vm.pendingProfile = p
-                    nav.navigate(Routes.EDIT_GOALS)
+                    val goal = doc.goal
+                    when {
+                        p == doc.profile || goal == null -> saveProfile(p, recalculate = false)
+                        // As metas calculadas acompanham o perfil; as escritas à mão só mudam se a pessoa quiser.
+                        GoalCalculator.isCalculated(doc.profile!!, goal, targets) -> saveProfile(p, recalculate = true)
+                        else -> askGoals = p
+                    }
                 }
             }
             composable(Routes.EDIT_GOALS) {
-                val p = vm.pendingProfile ?: doc.profile!!
-                // Se o perfil não mudou mantém as metas editadas; se mudou, recalcula.
-                val keep = p == doc.profile
-                // Daqui volta-se ao perfil, que continua preenchido: só se perdem as metas.
+                val p = doc.profile!!
                 fun back() { if (goalsChanged) leavingGoals = { nav.popBackStack() } else nav.popBackStack() }
                 BackHandler { back() }
-                GoalsScreen(p, doc.goal, if (keep) doc.targets else null, onBack = { back() }, editing = true,
+                GoalsScreen(p, doc.goal, doc.targets, onBack = { back() }, editing = true,
                     onChanged = { goalsChanged = it }) { g, t ->
                     vm.saveProfileAndGoal(p, g, t)
+                    messages.show(MessageText.GOALS_SAVED)
                     nav.popBackStack(Routes.SETTINGS, inclusive = false)
                 }
             }
@@ -352,7 +478,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
             }
 
             composable(Routes.PANTRY) {
-                PantryScreen(
+                if (!ready) LoadingScreen("Despensa")
+                else PantryScreen(
                     products = products.filter { it.stock == Stock.HAVE },
                     onAdd = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
@@ -363,7 +490,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
             }
 
             composable(Routes.DAYS) {
-                DaysScreen(
+                if (!ready) LoadingScreen("As minhas dietas")
+                else DaysScreen(
                     diets = diets, activeId = activeDiet?.id, catalog = catalog,
                     onOpen = { d -> nav.navigate(Routes.day(d.id)) },
                     onActivate = { d -> vm.setActiveDiet(d.id); messages.show(MessageText.dietActive(d.name)) },
@@ -372,6 +500,10 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         val wasActive = d.id == activeDiet?.id
                         vm.deleteDiet(d.id)
                         messages.showWithUndo(MessageText.dietDeleted(d.name)) { vm.restoreDiet(d, wasActive) }
+                    },
+                    onDuplicate = { d ->
+                        val name = copyDietName(diets, d.name)
+                        vm.duplicateDiet(d, name)?.let { id -> messages.showWithUndo(MessageText.dietCopied(name)) { vm.deleteDiet(id) } }
                     },
                 )
             }
@@ -400,6 +532,8 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         messages.showWithUndo(MessageText.replaced(old.name, new.name)) { vm.undoReplace(diet.id, mi, ii, old, new) }
                     },
                     onSubstitutes = { openSuggestions(diet, Routes.DAYS) },
+                    openInsa = insaFor == diet.id, onInsaOpened = { insaFor = null },
+                    chooseOther = chooseOtherIn == diet.id, onChooseOtherOpened = { chooseOtherIn = null },
                     onNewProductToBuy = { barcode ->
                         if (barcode) nav.navigate(Routes.capture(CaptureMode.BARCODE, Stock.TO_BUY))
                         else { vm.startManual(Stock.TO_BUY); nav.navigate(Routes.confirm(false)) }
@@ -414,27 +548,34 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     diet = diet, targets = targets, catalog = catalog,
                     suggestionCount = remember(diet, targets, catalog, suggestionSession) {
                         val ss = vm.sessionFor(diet)
-                        SuggestionEngine(catalog, targets).suggest(ss.working, ss.ignored).size
+                        SuggestionEngine(catalog, targets).suggest(ss.working, ss.ignored, chosen = ss.chosen).size
                     },
                     onBack = { nav.popBackStack() },
                     onSuggestions = { openSuggestions(diet, Routes.DAYS) },
-                    onCompare = { openSuggestions(diet, Routes.DAYS, Routes.COMPARE) },
+                    onChooseOther = { chooseOtherIn = diet.id; nav.popBackStack() },
                 )
             }
             composable(Routes.SUGGESTIONS) {
                 val ss = suggestionSession
                 if (ss == null) { BackIfStillOn(nav, Routes.SUGGESTIONS); return@composable }
                 val suggestions = remember(ss, catalog, targets) {
-                    SuggestionEngine(catalog, targets).suggest(ss.working, ss.ignored)
+                    SuggestionEngine(catalog, targets).suggest(ss.working, ss.ignored, chosen = ss.chosen)
                 }
+                BackHandler { leaveSuggestions { nav.popBackStack() } }
                 SuggestionsScreen(
                     session = ss, suggestions = suggestions, targets = targets, catalog = catalog,
-                    onBack = { nav.popBackStack() },
-                    onApply = vm::apply,
-                    onIgnore = vm::ignore,
+                    onBack = { leaveSuggestions { nav.popBackStack() } },
+                    onApply = { messages.showWithUndo(MessageText.suggestionApplied(it.title), vm.apply(it)) },
+                    onIgnore = { messages.showWithUndo(MessageText.suggestionIgnored(it.title), vm.ignore(it)) },
                     onCompare = { nav.navigate(Routes.COMPARE) },
-                    onOpenDay = { nav.navigate(Routes.day(ss.original.id)) },
-                    onSave = { vm.saveSuggestionResult(); messages.show(MessageText.dietSaved(ss.original.name)) },
+                    onOpenDay = {
+                        leaveSuggestions {
+                            insaFor = ss.original.id
+                            if (!nav.popBackStack(Routes.DAY, inclusive = false)) nav.navigate(Routes.day(ss.original.id))
+                        }
+                    },
+                    onSave = { saveSuggestions(ss.working) },
+                    onRestoreIgnored = { messages.clear(); vm.restoreIgnored() },
                 )
             }
             composable(Routes.COMPARE) {
@@ -444,14 +585,13 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     session = ss, targets = targets, catalog = catalog,
                     onBack = { nav.popBackStack() },
                     onUndo = vm::undoSuggestions,
-                    onSave = vm::saveSuggestionResult,
-                    onShoppingList = { vm.closeSuggestions(); goToTab(nav, Routes.SHOPPING) },
-                    onDone = { vm.closeSuggestions(); goToTab(nav, Routes.HOME) },
+                    onSave = { saveSuggestions(ss.working) },
                 )
             }
 
             composable(Routes.SHOPPING) {
-                ShoppingScreen(
+                if (!ready) LoadingScreen("Lista de compras")
+                else ShoppingScreen(
                     diets = diets, products = products, manual = manual,
                     onCheck = { p, c -> vm.setInCart(p, c) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
@@ -465,12 +605,14 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     },
                     onAddFromPantry = { units -> vm.addFromPantry(units)?.let(messages::show) },
                     generic = vm.genericById,
+                    onUnits = { p, n -> vm.setUnitsToBuy(p, n) },
                     onHaveAtHome = { p -> messages.showLeftList(MessageText.saved(p.name, Stock.HAVE, editing = false), vm.haveAtHome(p)) },
                 )
             }
         }
         // Nestes ecrãs há um botão em baixo: a mensagem fica por cima dele, para não o tapar.
-        val raised = entry?.destination?.route in setOf(Routes.PANTRY, Routes.DAYS, Routes.DAY, Routes.SHOPPING)
+        val raised = entry?.destination?.route in setOf(Routes.PANTRY, Routes.DAYS, Routes.DAY, Routes.SHOPPING,
+            Routes.ANALYSIS, Routes.SUGGESTIONS, Routes.COMPARE, Routes.SETTINGS)
         MessageHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (raised) 76.dp else 0.dp))
         }
 
@@ -480,14 +622,31 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 leaveSettingsForms {
                     if (route == Routes.SETTINGS) openSettings(nav)
                     else if (isOpen(nav, Routes.CONFIRM)) leaveForm { openTab(nav, route, suggestionsFrom) }
-                    else openTab(nav, route, suggestionsFrom)
+                    else leaveSuggestions { openTab(nav, route, suggestionsFrom) }
                 }
             }
         }
     }
 
     leavingGoals?.let { leave ->
-        LeaveFormDialog(onStay = { leavingGoals = null }, onLeave = { leavingGoals = null; leave() }, text = "O que mudaste no perfil e nas metas perde-se.")
+        LeaveFormDialog(onStay = { leavingGoals = null }, onLeave = { leavingGoals = null; leave() }, text = "O que mudaste perde-se.")
+    }
+    leavingSuggestions?.let { leave ->
+        LeaveFormDialog(
+            onStay = { leavingSuggestions = null; if (nav.currentDestination?.route == Routes.SETTINGS) nav.popBackStack() },
+            onLeave = { leavingSuggestions = null; messages.clear(); vm.undoSuggestions(); leave() },
+            text = "As sugestões que aplicaste não ficam na dieta.", stay = "Ficar",
+        )
+    }
+    savedMissing?.let { DietSavedDialog(it, onShoppingList = { savedMissing = null; goToTab(nav, Routes.SHOPPING) }, onDone = { savedMissing = null }) }
+    askGoals?.let { p ->
+        AlertDialog(
+            onDismissRequest = { askGoals = null },
+            title = { Text("Refazer também as metas?") },
+            text = { Text("Mudaste o perfil e tens metas escritas à mão. Podes mantê-las ou trocá-las pelas calculadas para o perfil novo.") },
+            confirmButton = { TextButton(onClick = { askGoals = null; saveProfile(p, recalculate = true) }) { Text("Refazer metas") } },
+            dismissButton = { TextButton(onClick = { askGoals = null; saveProfile(p, recalculate = false) }) { Text("Manter as minhas") } },
+        )
     }
     leaving?.let { leave ->
         LeaveFormDialog(
