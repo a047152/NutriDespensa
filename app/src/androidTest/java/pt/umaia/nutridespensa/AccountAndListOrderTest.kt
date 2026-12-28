@@ -64,10 +64,11 @@ class AccountAndListOrderTest {
     @Test fun accountIsOnlyCreatedWhenThePasswordsMatch() {
         val sent = mutableListOf<Pair<String, String>>()
         var createdEmail: String? = null
-        var answer: RegisterError? = RegisterError(email = "Já existe uma conta com este e-mail.")
+        var signIn: String? = null
+        var answer: RegisterError? = RegisterError(email = "Já existe uma conta com este e-mail.", taken = true)
         rule.setContent {
             NutriDespensaTheme {
-                RegisterScreen(true, onBack = {}, onCreate = { e, p, done -> sent += e to p; done(answer) }, onCreated = { createdEmail = it })
+                RegisterScreen(true, onBack = {}, onCreate = { e, p, done -> sent += e to p; done(answer) }, onCreated = { createdEmail = it }, onSignIn = { signIn = it })
             }
         }
         submit()
@@ -85,6 +86,8 @@ class AccountAndListOrderTest {
         // Um erro do servidor aparece no campo e não sai deste ecrã.
         rule.onNodeWithText("Já existe uma conta com este e-mail.").assertIsDisplayed()
         assertEquals(null, createdEmail)
+        rule.onNodeWithText("Entrar com este e-mail").performClick()
+        assertEquals("ana@exemplo.pt", signIn)
         answer = null
         submit()
         assertEquals("ana@exemplo.pt", createdEmail)
@@ -209,7 +212,7 @@ class AccountAndListOrderTest {
             ShoppingScreen(listOf(diet), products, emptyList(), { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {},
                 generic = mapOf("r" to rice), onHaveAtHome = { products = listOf(StockRules.bought(it)) })
         } }
-        rule.onNodeWithText("A dieta pede 150 g".nb()).assertIsDisplayed()
+        rule.onNodeWithText("150 g · 1 dieta".nb()).assertIsDisplayed()
         rule.onNodeWithContentDescription("Tirar Arroz branco da lista").performClick()
         rule.onNodeWithText("“Dieta 1”", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Já tenho").performClick()

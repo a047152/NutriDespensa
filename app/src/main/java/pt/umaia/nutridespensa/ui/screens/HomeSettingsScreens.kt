@@ -1,6 +1,9 @@
 package pt.umaia.nutridespensa.ui.screens
 
-import androidx.compose.foundation.layout.PaddingValues
+import pt.umaia.nutridespensa.ui.pressScale
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.layout.offset
 import pt.umaia.nutridespensa.ui.Field
 import pt.umaia.nutridespensa.ui.ErrorBox
 import pt.umaia.nutridespensa.ui.DangerButton
@@ -132,7 +135,7 @@ fun HomeScreen(
                 val checks = Analyzer.analyze(totals, targets)
                 InfoBox(onClick = onBuildDay) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(diet.name, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Nd.Label,
+                        Text("Dieta de hoje: ${diet.name}", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = Nd.Label,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Abrir a dieta", tint = Nd.Muted, modifier = Modifier.size(20.dp))
                     }
@@ -219,9 +222,10 @@ private fun SettingRow(title: String, subtitle: String? = null, onClick: (() -> 
 @Composable
 private fun MainCard(icon: Painter, title: String, text: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
+    val source = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(Nd.GreenSoft).border(1.dp, Nd.Green, shape)
-            .clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+        Modifier.fillMaxWidth().pressScale(source).clip(shape).background(Nd.GreenSoft).border(1.dp, Nd.Green, shape)
+            .clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(Modifier.size(48.dp).background(Nd.Green, CircleShape), contentAlignment = Alignment.Center) {
@@ -265,6 +269,7 @@ fun SettingsScreen(
                 MainCard(rememberVectorPainter(Icons.Filled.Person), "Perfil", "Idade, altura, peso e atividade", onEditProfile)
                 MainCard(painterResource(R.drawable.ic_flag), "Metas", "Objetivo e metas diárias", onEditGoals)
             }
+            Divider()
             SettingRow("Conta", email ?: "(sem e-mail)", onClick = { showAccount = true })
             SettingRow(
                 "Sincronização",
@@ -291,10 +296,16 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(email ?: "(sem e-mail)", color = Nd.Ink)
                 Text(if (usesPassword) "Entras com e-mail e palavra-passe." else "Entras com a conta Google.", style = MaterialTheme.typography.bodySmall)
-                LinkButton("Apagar conta", { showAccount = false; deletingAccount = true }, color = Nd.Red, contentPadding = PaddingValues(vertical = 8.dp))
             }
         },
-        confirmButton = { TextButton(onClick = { showAccount = false }) { Text("Fechar") } },
+        confirmButton = {
+            // Na mesma linha, mas em lados opostos, para não se carregar num pelo outro.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                // Recua a margem de dentro do botão: o texto fica alinhado com o resto da janela.
+                TextButton(onClick = { showAccount = false; deletingAccount = true }, Modifier.offset(x = (-12).dp)) { Text("Apagar conta", color = Nd.Red) }
+                TextButton(onClick = { showAccount = false }) { Text("Fechar") }
+            }
+        },
     )
 
     if (showData) AlertDialog(
@@ -323,7 +334,8 @@ fun SettingsScreen(
                 "App para adultos saudáveis em Portugal, feita num projeto académico. Dá informação geral sobre a dieta face às metas que definiste. " +
                     "Não é aconselhamento clínico e não se destina a pessoas com doenças, grávidas ou menores.\n\n" +
                     "Fontes: rótulos confirmados por ti, Open Food Facts (código de barras) e, para os alimentos genéricos, " +
-                    "a Tabela da Composição de Alimentos do Instituto Nacional de Saúde Doutor Ricardo Jorge (INSA), v 7.1, 2026. Os valores lidos nunca são guardados sem a tua confirmação."
+                    "a Tabela da Composição de Alimentos do Instituto Nacional de Saúde Doutor Ricardo Jorge (INSA), v 7.1, 2026. Os valores lidos nunca são guardados sem a tua confirmação.",
+                Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Fechar") } },

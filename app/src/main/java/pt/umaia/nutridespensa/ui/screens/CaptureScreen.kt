@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.rememberSheetClose
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.animation.animateColorAsState
 import androidx.activity.compose.LocalActivity
 import pt.umaia.nutridespensa.ui.nb
 import pt.umaia.nutridespensa.ui.SearchField
@@ -154,6 +157,8 @@ fun CaptureScreen(
     val scope = rememberCoroutineScope()
     var mode by rememberSaveable { mutableStateOf(initialMode) }
     var busy by remember { mutableStateOf(false) }
+    // O que se está a fazer: ao tentar outra vez um código, o separador já é o do rótulo.
+    var searching by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var offlineBarcode by remember { mutableStateOf(false) }
 
@@ -175,6 +180,8 @@ fun CaptureScreen(
     var pendingBarcode by rememberSaveable { mutableStateOf<String?>(null) }
     // Código cuja procura falhou. A câmara continua a vê-lo: sem isto procurava-o sem parar e o erro piscava.
     var failedBarcode by remember { mutableStateOf<String?>(null) }
+    // Código que não existe no Open Food Facts. Pode ser só um número mal escrito: dá para o corrigir sem recomeçar.
+    var notFound by remember { mutableStateOf<String?>(null) }
     val currentOnKnown by rememberUpdatedState(onKnownBarcode)
     val currentOnLabel by rememberUpdatedState(onLabelRead)
     val currentOnBarcode by rememberUpdatedState(onBarcodeFound)
@@ -182,7 +189,7 @@ fun CaptureScreen(
     val currentMode by rememberUpdatedState(mode)
 
     fun processImage(image: InputImage, after: () -> Unit = {}) {
-        busy = true; message = null
+        busy = true; searching = false; message = null
         scope.launch {
             try {
                 val reading = MlKitLabelReader.read(image)
@@ -224,6 +231,7 @@ fun CaptureScreen(
         if (currentOnKnown(code)) return
         pendingBarcode = code
         failedBarcode = null
+        notFound = null
         scope.launch {
             if (!currentOnline) {
                 offlineBarcode = true
@@ -231,7 +239,7 @@ fun CaptureScreen(
                 mode = CaptureMode.LABEL
                 return@launch
             }
-            busy = true; message = null
+            busy = true; searching = true; message = null; offlineBarcode = false
             val start = System.currentTimeMillis()
             val r = OpenFoodFacts.lookup(code)
             val ms = System.currentTimeMillis() - start
@@ -240,8 +248,9 @@ fun CaptureScreen(
             when (r) {
                 is OpenFoodFacts.Lookup.Found -> currentOnBarcode(code, r, ms)
                 OpenFoodFacts.Lookup.NotFound -> {
-                    message = "Código $code não encontrado no Open Food Facts. Fotografa o rótulo."
-                    mode = CaptureMode.LABEL
+                    notFound = code
+                    // Sem câmara não há rótulo para fotografar: fica-se onde se pode corrigir o código.
+                    if (hasPermission) mode = CaptureMode.LABEL
                 }
                 OpenFoodFacts.Lookup.NoNetwork -> { offlineBarcode = true; mode = CaptureMode.LABEL }
                 is OpenFoodFacts.Lookup.Error -> { message = r.message; failedBarcode = code }
@@ -277,7 +286,7 @@ fun CaptureScreen(
     DisposableEffect(Unit) { onDispose { analysisExecutor.shutdown() } }
 
     fun takePhoto() {
-        busy = true; message = null
+        busy = true; searching = false; message = null
         controller.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 val media = image.image
@@ -302,16 +311,18 @@ fun CaptureScreen(
         ) {
             CaptureMode.entries.forEach { m ->
                 val on = mode == m
+                val fill by animateColorAsState(if (on) Nd.Green else Color.White, tween(150), label = "mode")
+                val ink by animateColorAsState(if (on) Color.White else Nd.GreenDark, tween(150), label = "modeText")
                 Box(
-                    Modifier.weight(1f).heightIn(min = 48.dp).background(if (on) Nd.Green else Color.White)
-                        .selectable(selected = on, role = Role.Tab) { mode = m; message = null; offlineBarcode = false; pendingBarcode = null; failedBarcode = null }
+                    Modifier.weight(1f).heightIn(min = 48.dp).background(fill)
+                        .selectable(selected = on, role = Role.Tab) { mode = m; message = null; offlineBarcode = false; pendingBarcode = null; failedBarcode = null; notFound = null }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         if (m == CaptureMode.LABEL) "Rótulo" else "Código de barras",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (on) Color.White else Nd.GreenDark,
+                        color = ink,
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 }
@@ -378,25 +389,32 @@ fun CaptureScreen(
                         }, Modifier.fillMaxWidth().padding(top = 4.dp))
                     }
                     SectionLabel("Outras formas")
-                    OtherWays(onManual = manual, onGeneric = { choosingGeneric = true }, onGallery = gallery.takeIf { mode == CaptureMode.LABEL }, enabled = !busy)
+                    OtherWays(onManual = manual, onGeneric = { choosingGeneric = true }, onGallery = gallery.takeIf { mode == CaptureMode.LABEL },
+                        onTypeCode = { typing = true }.takeIf { mode == CaptureMode.BARCODE }, enabled = !busy)
                 }
             }
             // Por cima de tudo: também se vê com uma foto da galeria e sem acesso à câmara.
-            if (busy) BusyOverlay(if (mode == CaptureMode.BARCODE) "A procurar o produto…" else "A ler o rótulo…")
+            if (busy) BusyOverlay(if (searching) "A procurar o produto…" else "A ler o rótulo…")
         }
 
         if (offlineBarcode) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 WarnBox {
                     Text(
-                        "Não foi possível procurar este código (sem rede). Lê o rótulo ou introduz os valores à mão.",
+                        "Não foi possível procurar este código (sem rede). " + (if (hasPermission) "Lê o rótulo ou introduz os valores à mão." else "Introduz os valores à mão.") +
+                            " Quando a rede voltar, podes tentar outra vez.",
                         color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                SecondaryButton("Introduzir à mão", manual, Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pendingBarcode?.let { SecondaryButton("Tentar outra vez", { lookupBarcode(it) }, Modifier.weight(1f), enabled = online && !busy) }
+                    // Sem câmara, já está nas “Outras formas”, lá em cima.
+                    if (hasPermission) SecondaryButton("Introduzir à mão", manual, Modifier.weight(1f))
+                }
             }
         }
         message?.let { ErrorBox(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) }
+        notFound?.let { NotFoundBox(it, canPhotograph = hasPermission) { typing = true } }
         failedBarcode?.let { code ->
             SecondaryButton("Tentar outra vez", { lookupBarcode(code) }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp), enabled = !busy)
         }
@@ -404,8 +422,9 @@ fun CaptureScreen(
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (mode == CaptureMode.LABEL && hasPermission) ShutterButton(enabled = !busy) { takePhoto() }
-            if (mode == CaptureMode.BARCODE) SecondaryButton(
-                if (hasPermission) "Não lê? Escrever o código" else "Escrever o código", { typing = true }, Modifier.fillMaxWidth(), enabled = !busy,
+            // Sem câmara, escrever o código é a primeira das “Outras formas”, lá em cima.
+            if (mode == CaptureMode.BARCODE && hasPermission) SecondaryButton(
+                "Escrever o código de barras", { typing = true }, Modifier.fillMaxWidth(), enabled = !busy,
             )
             if (hasPermission) SecondaryButton("Outras formas", { otherWays = true }, Modifier.fillMaxWidth(), enabled = !busy)
         }
@@ -419,8 +438,20 @@ fun CaptureScreen(
     }
     if (choosingGeneric) GenericFoodSheet(generic, onDismiss = { choosingGeneric = false },
         onManual = { choosingGeneric = false; onManual(pendingBarcode) }) { choosingGeneric = false; onGeneric(it) }
-    if (typing) BarcodeDialog(onDismiss = { typing = false }) { code -> typing = false; lookupBarcode(code) }
+    if (typing) BarcodeDialog(notFound.orEmpty(), onDismiss = { typing = false }) { code -> typing = false; lookupBarcode(code) }
 }
+
+/** O código não está no Open Food Facts: não é um erro, por isso é laranja, e diz por onde continuar. */
+@Composable
+internal fun NotFoundBox(code: String, canPhotograph: Boolean, onCorrect: () -> Unit) =
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        WarnBox(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text("O código $code não está no Open Food Facts. Confirma os números ou " + if (canPhotograph) "fotografa o rótulo." else "escreve os valores do rótulo.",
+                color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall)
+        }
+        // “Introduzir à mão” já está nas “Outras formas”.
+        SecondaryButton("Corrigir o código", onCorrect, Modifier.fillMaxWidth())
+    }
 
 /** Botão de tirar a foto: anel verde com o centro cheio, que encolhe enquanto se carrega. */
 @Composable
@@ -439,7 +470,7 @@ private fun ShutterButton(enabled: Boolean, onClick: () -> Unit) {
 
 /** As formas de adicionar um produto sem a câmara, cada uma com o que faz. */
 @Composable
-internal fun OtherWays(onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (() -> Unit)? = null, enabled: Boolean = true) {
+internal fun OtherWays(onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (() -> Unit)? = null, onTypeCode: (() -> Unit)? = null, enabled: Boolean = true) {
     @Composable
     fun Way(icon: Int, title: String, text: String, onClick: () -> Unit) {
         Row(
@@ -456,6 +487,7 @@ internal fun OtherWays(onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (
         Divider()
     }
     Column {
+        if (onTypeCode != null) Way(R.drawable.ic_barcode, "Escrever o código de barras", "Os números que estão por baixo das barras", onTypeCode)
         Way(R.drawable.ic_list, "Tabela INSA", "Valores genéricos, para fruta, legumes, carne ou peixe", onGeneric)
         Way(R.drawable.ic_edit, "Introduzir à mão", "Copias os valores do rótulo", onManual)
         if (onGallery != null) Way(R.drawable.ic_photo, "Escolher da galeria", "Lê uma foto do rótulo que já tenhas", onGallery)
@@ -464,13 +496,16 @@ internal fun OtherWays(onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun OtherWaysSheet(onDismiss: () -> Unit, onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (() -> Unit)? = null) =
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
+internal fun OtherWaysSheet(onDismiss: () -> Unit, onManual: () -> Unit, onGeneric: () -> Unit, onGallery: (() -> Unit)? = null) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val close = rememberSheetClose(sheet)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Color.White) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Outras formas de adicionar", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() })
-            OtherWays(onManual, onGeneric, onGallery)
+            OtherWays({ close(onManual) }, { close(onGeneric) }, onGallery?.let { { close(it) } })
         }
     }
+}
 
 /** Diz o que a app está a fazer e segura os toques enquanto não acaba. */
 @Composable
@@ -489,22 +524,25 @@ internal fun BusyOverlay(text: String) = Column(
 internal fun GenericFoodSheet(foods: List<GenericFood>, onDismiss: () -> Unit, onManual: (() -> Unit)? = null, onPick: (GenericFood) -> Unit) {
     var query by remember { mutableStateOf("") }
     val rows = Search.ranked(foods.filter { Search.matches(query, it.name) }, query) { it.name }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val close = rememberSheetClose(sheet)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Color.White) {
+        // Sempre com a mesma altura: ao pesquisar, os resultados não fogem do dedo.
+        Column(Modifier.fillMaxHeight(0.92f).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Tabela INSA", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, modifier = Modifier.semantics { heading() })
             Text("Valores genéricos, para alimentos sem rótulo, como fruta ou legumes.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             SearchField(query, { query = it })
-            LazyColumn(Modifier.weight(1f, fill = false).heightIn(min = 240.dp, max = 420.dp)) {
+            LazyColumn(Modifier.weight(1f)) {
                 foodGroups(rows, query, { it.category }, { it.id }) { f ->
-                    Column(Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 10.dp)) {
-                        Text(f.name.nb(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
+                    Column(Modifier.fillMaxWidth().clickable { close { onPick(f) } }.padding(vertical = 10.dp)) {
+                        Text(Search.displayName(f.name).nb(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = Nd.Ink)
                         Text("${f.per100.kcal?.let { fmt(it, 0) } ?: "?"} kcal /100 g".nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                     }
                     Divider()
                 }
                 if (rows.isEmpty()) item {
-                    Text("Este alimento não está na tabela.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-                    if (onManual != null) SecondaryButton("Introduzir à mão", onManual, Modifier.fillMaxWidth())
+                    Text("Nada encontrado com “${query.trim()}”.", Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    if (onManual != null) SecondaryButton("Introduzir à mão", { close(onManual) }, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -522,8 +560,8 @@ internal fun <T> LazyListScope.foodGroups(rows: List<T>, query: String, group: (
 
 /** Escrever à mão os números que estão por baixo das barras. */
 @Composable
-private fun BarcodeDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var code by remember { mutableStateOf("") }
+private fun BarcodeDialog(initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var code by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
     fun submit() {
         error = BarcodeValidator.validate(code)

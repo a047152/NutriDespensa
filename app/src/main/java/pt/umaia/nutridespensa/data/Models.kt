@@ -167,6 +167,8 @@ data class Product(
     val extraToBuy: Int = 0,
     /** Marcado na lista de compras. Só passa a “Tenho” com “Compras feitas”. */
     val inCart: Boolean = false,
+    /** A pessoa escolheu quantas comprar. Marcar um alimento INSA na lista também o grava, mas não é escolher. */
+    val unitsChosen: Boolean = false,
     val pendingSync: Boolean = false,
 ) {
     /** Embalagens por comprar, quer o produto já exista em casa ou não. */
@@ -221,6 +223,16 @@ data class Diet(
     fun addMeal(name: String): Diet =
         if (meals.size >= MAX_MEALS || mealNameError(name) != null) this else copy(meals = meals + Meal(name.trim()))
 
+    /** Junta um alimento à refeição. Se já lá estiver, soma a quantidade em vez de o repetir. */
+    fun addItem(mealIdx: Int, item: DietItem): Diet = copy(meals = meals.mapIndexed { i, m ->
+        val at = m.items.indexOfFirst { it.origin == item.origin && it.refId == item.refId }
+        when {
+            i != mealIdx -> m
+            at < 0 -> m.copy(items = m.items + item)
+            else -> m.copy(items = m.items.mapIndexed { j, old -> if (j == at) old.copy(grams = old.grams + item.grams) else old })
+        }
+    })
+
     /** Tira a refeição e os alimentos dela. Uma dieta fica sempre com pelo menos uma refeição. */
     fun removeMeal(index: Int): Diet =
         if (meals.size <= 1 || index !in meals.indices) this else copy(meals = meals.filterIndexed { i, _ -> i != index })
@@ -231,6 +243,14 @@ data class Diet(
         else copy(meals = meals.toMutableList().apply { add(to, removeAt(from)) })
 
     fun restoreMeal(index: Int, meal: Meal): Diet = copy(meals = meals.toMutableList().apply { add(index.coerceIn(0, size), meal) })
+
+    /** Volta a pôr um alimento na refeição de onde saiu. Procura-a pelo nome, porque entretanto pode ter mudado de lugar. */
+    fun restoreItem(mealName: String, mealIdx: Int, itemIdx: Int, item: DietItem): Diet {
+        val at = meals.indexOfFirst { it.name == mealName }.takeIf { it >= 0 } ?: mealIdx
+        return copy(meals = meals.mapIndexed { i, m ->
+            if (i != at) m else m.copy(items = m.items.toMutableList().apply { add(itemIdx.coerceIn(0, size), item) })
+        })
+    }
 
     companion object {
         /** Limite também nas regras do Firestore. */

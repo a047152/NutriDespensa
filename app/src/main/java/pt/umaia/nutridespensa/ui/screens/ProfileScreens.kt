@@ -1,5 +1,14 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.pressScale
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalFocusManager
 import pt.umaia.nutridespensa.ui.nb
 import pt.umaia.nutridespensa.ui.LinkButton
@@ -114,21 +123,36 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
     var ageLeft by rememberSaveable { mutableStateOf(false) }
     var heightLeft by rememberSaveable { mutableStateOf(false) }
     var weightLeft by rememberSaveable { mutableStateOf(false) }
+    // Ao tocar em “Seguinte” com algo em falta, vai ao primeiro campo por preencher.
+    val scope = rememberCoroutineScope()
+    val (ageFocus, heightFocus, weightFocus) = remember { List(3) { FocusRequester() } }
+    val (sexView, activityView, acceptView) = remember { List(3) { BringIntoViewRequester() } }
+    fun goToFirstMissing() {
+        fun show(v: BringIntoViewRequester) { focusManager.clearFocus(); scope.launch { v.bringIntoView() } }
+        when {
+            ProfileValidator.ageError(ageN) != null -> ageFocus.requestFocus()
+            sex == null -> show(sexView)
+            ProfileValidator.heightError(parseNum(height)) != null -> heightFocus.requestFocus()
+            ProfileValidator.weightError(parseNum(weight)) != null -> weightFocus.requestFocus()
+            activity == null -> show(activityView)
+            else -> show(acceptView)
+        }
+    }
     val valid = ProfileValidator.validate(ageN, parseNum(height), parseNum(weight)) == null && sex != null && activity != null
 
     Column(Modifier.fillMaxSize()) {
         AppTopBar("Perfil", onBack = onBack) {
             if (!editing) TopAction("1 de 2")
-            if (onSignOut != null) TopAction("Sair") { leaving = true }
+            if (onSignOut != null) TopAction("Terminar sessão") { leaving = true }
         }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Usamos estes dados só para calcular as tuas metas.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
-            Field("Idade", age, { age = it.filter(Char::isDigit).take(3) }, keyboardType = KeyboardType.Number,
-                error = if (ageLeft) ProfileValidator.ageError(ageN) else null, modifier = Modifier.onLeave { ageLeft = true })
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Field("Idade (anos)", age, { age = it.filter(Char::isDigit).take(3) }, keyboardType = KeyboardType.Number,
+                error = if (ageLeft) ProfileValidator.ageError(ageN) else null, modifier = Modifier.onLeave { ageLeft = true }, focus = ageFocus)
+            Column(Modifier.bringIntoViewRequester(sexView), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Sexo", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
                 Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Pill("Feminino", sex == Sex.FEMALE) { sex = Sex.FEMALE }
@@ -139,12 +163,12 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Altura (cm)", height, { height = it }, keyboardType = KeyboardType.Decimal,
                     error = if (heightLeft) ProfileValidator.heightError(parseNum(height)) else null,
-                    modifier = Modifier.weight(1f).onLeave { heightLeft = true })
+                    modifier = Modifier.weight(1f).onLeave { heightLeft = true }, focus = heightFocus)
                 Field("Peso (kg)", weight, { weight = it }, keyboardType = KeyboardType.Decimal, onDone = { focusManager.clearFocus() },
                     error = if (weightLeft) ProfileValidator.weightError(parseNum(weight)) else null,
-                    modifier = Modifier.weight(1f).onLeave { weightLeft = true })
+                    modifier = Modifier.weight(1f).onLeave { weightLeft = true }, focus = weightFocus)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.bringIntoViewRequester(activityView), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Nível de atividade", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
                 ExposedDropdownMenuBox(expanded = menuOpen, onExpandedChange = { menuOpen = it }) {
                     OutlinedTextField(
@@ -163,10 +187,10 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
                 }
                 if (tried && activity == null) ChooseNote()
             }
-            InfoBox(onClick = { accepted = !accepted }) {
+            InfoBox(Modifier.bringIntoViewRequester(acceptView).clip(RoundedCornerShape(10.dp)).toggleable(accepted, role = Role.Checkbox) { accepted = it }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
-                        checked = accepted, onCheckedChange = { accepted = it },
+                        checked = accepted, onCheckedChange = null, modifier = Modifier.size(48.dp),
                         colors = CheckboxDefaults.colors(checkedColor = Nd.Green, uncheckedColor = Nd.Label),
                     )
                     Text(
@@ -181,16 +205,16 @@ fun ProfileScreen(initial: Profile?, onBack: (() -> Unit)?, editing: Boolean = f
             if (editing) "Guardar alterações" else "Seguinte",
             onClick = {
                 if (valid && accepted) onNext(Profile(ageN!!, sex!!, parseNum(height)!!, parseNum(weight)!!, activity!!))
-                else { tried = true; ageLeft = true; heightLeft = true; weightLeft = true }
+                else { tried = true; ageLeft = true; heightLeft = true; weightLeft = true; goToFirstMissing() }
             },
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
     }
     if (leaving && onSignOut != null) AlertDialog(
         onDismissRequest = { leaving = false },
-        title = { Text("Sair desta conta?") },
+        title = { Text("Terminar sessão?") },
         text = { Text((if (email != null) "Entraste com $email. " else "") + "O que escreveste aqui não fica guardado.") },
-        confirmButton = { TextButton(onClick = { leaving = false; onSignOut() }) { Text("Sair da conta") } },
+        confirmButton = { TextButton(onClick = { leaving = false; onSignOut() }) { Text("Terminar") } },
         dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancelar") } },
     )
 }
@@ -221,6 +245,9 @@ fun GoalsScreen(
     var switchingTo by rememberSaveable { mutableStateOf<Goal?>(null) }
     var editingKey by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // Muda a cada pedido, para o campo voltar a receber o teclado mesmo que já estivesse aberto.
+    var focusAsk by remember { mutableIntStateOf(0) }
+
     fun recalc(g: Goal) {
         goal = g
         editingKey = null
@@ -241,10 +268,9 @@ fun GoalsScreen(
         listOf("salt", "Sal (máx.)", "g"),
     )
     val parsed = fields.value.mapValues { parseNum(it.value) }
-    val allValid = parsed.values.all { it != null && it > 0 }
 
     Column(Modifier.fillMaxSize()) {
-        AppTopBar("Objetivo e metas", onBack = onBack) { if (!editing) TopAction("2 de 2") }
+        AppTopBar("Metas", onBack = onBack) { if (!editing) TopAction("2 de 2") }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -253,12 +279,13 @@ fun GoalsScreen(
             Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Goal.entries.forEach { g ->
                     val selected = g == goal
+                    val source = remember { MutableInteractionSource() }
                     Box(
-                        Modifier.weight(1f).heightIn(min = 60.dp)
+                        Modifier.weight(1f).pressScale(source).heightIn(min = 60.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) Nd.GreenSoft else Nd.Box)
-                            .border(2.dp, if (selected) Nd.Green else Color.Transparent, RoundedCornerShape(10.dp))
-                            .selectable(selected = selected, role = Role.RadioButton) { choose(g) }
+                            .background(if (selected) Nd.GreenSoft else Color.White)
+                            .border(1.dp, if (selected) Nd.Green else Nd.Border, RoundedCornerShape(10.dp))
+                            .selectable(selected, source, LocalIndication.current, role = Role.RadioButton) { choose(g) }
                             .padding(8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -270,9 +297,11 @@ fun GoalsScreen(
                     }
                 }
             }
-            Text(goal.description.nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            val computed = texts(GoalCalculator.targets(profile, goal))
+            val calculated = fields.value == computed
+            // “Comes o mesmo que gastas” só é verdade enquanto a energia for a calculada.
+            if (fields.value["kcal"] == computed["kcal"]) Text(goal.description.nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
 
-            val calculated = fields.value == texts(GoalCalculator.targets(profile, goal))
             SectionLabel(if (calculated) "Metas diárias (calculadas, podes editar)" else "Metas diárias (podes editar)", Modifier.padding(top = 6.dp))
             rows.forEach { (key, label, unit) ->
                 val v = parsed[key]
@@ -288,7 +317,7 @@ fun GoalsScreen(
                         // Abre já com o teclado e o número selecionado: escrever substitui-o.
                         val focus = remember(key) { FocusRequester() }
                         var input by remember(key) { mutableStateOf((fields.value[key] ?: "").let { TextFieldValue(it, TextRange(0, it.length)) }) }
-                        LaunchedEffect(key) { focus.requestFocus() }
+                        LaunchedEffect(key, focusAsk) { focus.requestFocus() }
                         OutlinedTextField(
                             value = input,
                             onValueChange = { nv -> input = nv; fields.value = fields.value + (key to nv.text) },
@@ -310,7 +339,6 @@ fun GoalsScreen(
                         Icon(Icons.Filled.Edit, null, Modifier.padding(start = 10.dp).size(18.dp), tint = Nd.Muted)
                     }
                 }
-                // O botão de guardar fica apagado enquanto houver uma meta destas: aqui diz porquê.
                 if (invalid) Text("Escreve um número maior do que 0.", Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.labelSmall, color = Nd.Red)
                 else if (warn) Text(
                     "Fora do intervalo habitual (${fmt(range.start, 0)}–${fmt(range.endInclusive, 0)} $unit). Podes guardar na mesma.",
@@ -333,9 +361,10 @@ fun GoalsScreen(
         PrimaryButton(
             if (editing) "Guardar alterações" else "Guardar e começar",
             onClick = {
+                // Com uma meta errada, abre-a em vez de guardar.
+                rows.firstOrNull { (key) -> parsed[key].let { it == null || it <= 0 } }?.let { (key) -> editingKey = key; focusAsk++; return@PrimaryButton }
                 onSave(goal, Targets(parsed["kcal"]!!, parsed["protein"]!!, parsed["carbs"]!!, parsed["fat"]!!, parsed["fiber"]!!, parsed["salt"]!!))
             },
-            enabled = allValid,
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
     }

@@ -1,5 +1,17 @@
 package pt.umaia.nutridespensa
 
+import pt.umaia.nutridespensa.ui.OfflineBanner
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.hasScrollToIndexAction
+import pt.umaia.nutridespensa.ui.rememberMessages
+import pt.umaia.nutridespensa.ui.MessageHost
+import pt.umaia.nutridespensa.ui.Messages
+import pt.umaia.nutridespensa.domain.StockRules
+import pt.umaia.nutridespensa.domain.SuggestionType
+import pt.umaia.nutridespensa.ui.screens.OtherWays
+import pt.umaia.nutridespensa.ui.screens.NotFoundBox
+import androidx.compose.ui.test.isToggleable
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.isFocused
 import pt.umaia.nutridespensa.ui.screens.MOVE_DELAY_MILLIS
 import androidx.compose.ui.test.performImeAction
@@ -272,6 +284,7 @@ class FormsAndListTest {
         rule.onNodeWithText("Creme de avelã", substring = true).performClick()
         assertEquals(emptyList<String>(), replaced)
         rule.onNodeWithText("Substituir").performClick()
+        rule.waitForIdle()
         assertEquals(listOf("0-0-Creme de avelã"), replaced)
     }
 
@@ -295,10 +308,10 @@ class FormsAndListTest {
         rule.onNodeWithText("+ Adicionar refeição").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("almoço")
         rule.onNodeWithText("Já tens esta refeição").assertIsDisplayed()
-        rule.onNodeWithText("Guardar").assertIsNotEnabled()
+        rule.onNodeWithText("Criar").assertIsNotEnabled()
         rule.onNode(hasSetTextAction()).performTextClearance()
         rule.onNode(hasSetTextAction()).performTextInput("Ceia")
-        rule.onNodeWithText("Guardar").performClick()
+        rule.onNodeWithText("Criar").performClick()
         assertEquals(listOf("Almoço", "Ceia"), diet.meals.map { it.name })
         rule.onNodeWithContentDescription("Remover refeição Ceia").performClick()
         assertEquals(2, diet.meals.size)
@@ -589,6 +602,7 @@ class FormsAndListTest {
         rule.onNodeWithText("Escolher outro").performClick()
         rule.onNodeWithText("Nutella").performClick()
         rule.onNodeWithText("Trocar").performClick()
+        rule.waitForIdle()                                               // o painel desce primeiro
         assertEquals("n" to 40.0, replaced!!.refId to replaced!!.grams)
     }
 
@@ -598,10 +612,22 @@ class FormsAndListTest {
         rule.setContent { NutriDespensaTheme { GenericFoodSheet(foods, {}, { manual++ }) {} } }
         rule.onNodeWithText("Fruta").assertIsDisplayed()
         rule.onNode(hasSetTextAction()).performTextInput("xyz")
-        rule.onNodeWithText("Introduzir à mão").performClick()
-        assertEquals(1, manual)
+        rule.onNodeWithText("Nada encontrado com “xyz”.").assertIsDisplayed()
         rule.onNodeWithContentDescription("Limpar pesquisa").performClick()
         rule.onNodeWithText("Banana").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("xyz")
+        rule.onNodeWithText("Introduzir à mão").performClick()
+        rule.waitForIdle()
+        assertEquals(1, manual)
+    }
+
+    @Test fun typingTheBarcodeIsTheFirstOfTheOtherWays() {
+        var typed = 0
+        rule.setContent { NutriDespensaTheme { OtherWays({}, {}, onTypeCode = { typed++ }) } }
+        val type = rule.onNodeWithText("Escrever o código de barras")
+        assertTrue(type.getUnclippedBoundsInRoot().top < rule.onNodeWithText("Tabela INSA").getUnclippedBoundsInRoot().top)
+        type.performClick()
+        assertEquals(1, typed)
     }
 
     /** Só a janela: nenhuma conta é apagada nos testes. */
@@ -610,6 +636,10 @@ class FormsAndListTest {
         rule.setContent { NutriDespensaTheme { SettingsScreen("ana@exemplo.pt", null, 0, {}, {}, onDeleteAccount = { sent += it }) } }
         rule.onNodeWithText("Apagar conta").assertDoesNotExist()          // só dentro de “Conta”
         rule.onNodeWithText("Conta").performClick()
+        val delete = rule.onNodeWithText("Apagar conta").getUnclippedBoundsInRoot()
+        val close = rule.onNodeWithText("Fechar").getUnclippedBoundsInRoot()
+        assertEquals(close.top.value, delete.top.value, 1f)
+        assertTrue(delete.right < close.left)
         rule.onNodeWithText("Apagar conta").performClick()
         rule.onNodeWithText("Não se pode anular", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Apagar para sempre").assertIsNotEnabled()
@@ -635,6 +665,8 @@ class FormsAndListTest {
         var saved: Profile? = null
         rule.setContent { NutriDespensaTheme { ProfileScreen(null, null) { saved = it } } }
         val fields = rule.onAllNodes(hasSetTextAction())
+        rule.onNodeWithText("Seguinte").performClick()
+        fields[0].assertIsFocused()                                       // vai ao primeiro campo em falta
         fields[0].performTextInput("25"); fields[1].performTextInput("165"); fields[2].performTextInput("60")
         rule.onNodeWithText("Sou adulto", substring = true).performClick()
         rule.onNodeWithText("Seguinte").performClick()
@@ -775,10 +807,10 @@ class FormsAndListTest {
         } }
         rule.onNodeWithText("200 ml · 92 kcal".nb()).assertIsDisplayed()
         rule.onNodeWithText("+ Adicionar alimento").performClick()
-        rule.onNodeWithText("Leite · Marca A").assertIsDisplayed()
+        rule.onNodeWithText("Marca A · 46 kcal".nb(), substring = true).assertIsDisplayed()
         rule.onNode(hasSetTextAction()).performTextInput("marca b")
-        rule.onNodeWithText("Leite · Marca A").assertDoesNotExist()
-        rule.onNodeWithText("Leite · Marca B").performClick()
+        rule.onNodeWithText("Marca A", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Marca B · 46 kcal".nb(), substring = true).performClick()
         rule.onNodeWithText("Quantidade (ml)").assertIsDisplayed()
     }
 
@@ -821,33 +853,304 @@ class FormsAndListTest {
     }
 
     @Test fun missingGoalSaysWhyItCannotBeSaved() {
-        rule.setContent { NutriDespensaTheme { GoalsScreen(profile, null, null, {}, editing = true) { _, _ -> } } }
+        var saved = 0
+        rule.setContent { NutriDespensaTheme { GoalsScreen(profile, null, null, {}, editing = true) { _, _ -> saved++ } } }
         rule.onNodeWithText("Metas diárias (calculadas, podes editar)").assertExists()
         rule.onNodeWithText("Fibra (mín.)").performClick()
         rule.onNode(hasSetTextAction()).performTextClearance()
         rule.onNodeWithText("Escreve um número maior do que 0.").assertExists()
-        rule.onNodeWithText("Guardar alterações").assertIsNotEnabled()
+        // Com outra meta aberta, “Guardar” leva de volta à que está errada, sem gravar nada.
+        rule.onNodeWithText("Energia").performScrollTo().performClick()
+        rule.onNodeWithText("Guardar alterações").performClick()
+        assertEquals(0, saved)
+        rule.onNode(hasSetTextAction()).assertIsFocused().performTextInput("31")
+        rule.onNodeWithText("Guardar alterações").performClick()
+        assertEquals(1, saved)
         rule.onNodeWithText("Metas diárias (podes editar)").assertExists()
     }
 
     @Test fun firstProfileHasAWayOut() {
         var out = 0
         rule.setContent { NutriDespensaTheme { ProfileScreen(null, null, onSignOut = { out++ }, email = "ana@exemplo.pt") {} } }
-        rule.onNodeWithText("Sair").performClick()
+        rule.onNodeWithText("Terminar sessão").performClick()
         rule.onNodeWithText("ana@exemplo.pt", substring = true).assertIsDisplayed()
         assertEquals(0, out)
-        rule.onNodeWithText("Sair da conta").performClick()
+        rule.onNodeWithText("Terminar").performClick()
         assertEquals(1, out)
     }
 
-    @Test fun longListCanBeAddedToFromTheTop() {
+    @Test fun addButtonsStayInPlaceWhileTheListScrolls() {
         var added = 0
-        var products by mutableStateOf(List(3) { nutella.copy(id = "$it", name = "Produto $it", stock = Stock.TO_BUY) })
-        rule.setContent { NutriDespensaTheme { ShoppingScreen(emptyList(), products, emptyList(), { _, _ -> }, {}, {}, {}, { added++ }, { _, _ -> }, {}) } }
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(emptyList(), List(30) { nutella.copy(id = "$it", name = "Produto $it", stock = Stock.TO_BUY) }, emptyList(),
+            { _, _ -> }, {}, {}, {}, { added++ }, { _, _ -> }, {}) } }
+        val buttons = listOf("+ Adicionar da despensa", "+ Adicionar novo produto", "Compras feitas")
+        fun places() = buttons.map { rule.onNodeWithText(it).assertIsDisplayed().getUnclippedBoundsInRoot().top }
         rule.onNodeWithText("+ Adicionar").assertDoesNotExist()
-        products = List(12) { nutella.copy(id = "$it", name = "Produto $it", stock = Stock.TO_BUY) }
-        rule.onNodeWithText("+ Adicionar").performClick()
-        rule.onNodeWithText("Novo produto").performClick()
+        val before = places()
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
+        rule.waitForIdle()
+        assertEquals(before, places())
+        rule.onNodeWithText("+ Adicionar novo produto").performClick()
         assertEquals(1, added)
+    }
+
+    private val broccoli = GenericFood("b", "Brócolos, cozidos", "Hortícolas", Nutrients(kcal = 25.0))
+    private fun dietWith(grams: Double) = Diet("d", "Dieta 1", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.INSA, "b", broccoli.name, grams)))))
+
+    @Test fun choosingOneUnitOfAnInsaFoodIsShown() {
+        var products by mutableStateOf(emptyList<Product>())
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(listOf(dietWith(150.0)), products, emptyList(), { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {},
+            generic = mapOf("b" to broccoli)) } }
+        rule.onNodeWithText("Escolher quantidade").assertIsDisplayed()
+        rule.onNodeWithText("Brócolos (cozidos)").assertIsDisplayed()
+        // Marcar e desmarcar grava o produto, mas ninguém escolheu quantos.
+        val touched = Product("insa-b", broccoli.name, per100 = broccoli.per100, source = Source.INSA, stock = Stock.TO_BUY)
+        products = listOf(touched)
+        rule.waitForIdle()
+        rule.onNodeWithText("Escolher quantidade").assertIsDisplayed()
+        products = listOf(StockRules.withUnitsToBuy(touched, 1))
+        rule.waitForIdle()
+        rule.onNodeWithText("Escolher quantidade").assertDoesNotExist()
+        rule.onNodeWithText("1 unidade".nb()).assertIsDisplayed()
+    }
+
+    @Test fun halfGramsAreShownAndKept() {
+        var diet by mutableStateOf(dietWith(2.5))
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(diet, goals, FoodCatalog(emptyMap(), mapOf("b" to broccoli)), emptyList(), true, {}, { diet = it }, { _, _ -> }, {}, {})
+        } }
+        rule.onNodeWithText("2,5 g", substring = true).assertDoesNotExist()   // o espaço não parte a linha
+        rule.onNodeWithText("2,5 g".nb(), substring = true).performClick()
+        rule.onNodeWithText("Guardar").performClick()
+        assertEquals(2.5, diet.allItems.single().grams, 0.0)
+    }
+
+    @Test fun shoppingListSaysHowMuchIsLeft() {
+        val p = List(3) { nutella.copy(id = "$it", name = "Produto $it", stock = Stock.TO_BUY, inCart = it == 0) }
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(emptyList(), p, listOf(ManualShoppingItem("m", "Pilhas", false)), { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}) } }
+        rule.onNodeWithText("Faltam 3 de 4").assertIsDisplayed()
+        rule.onNodeWithText("Item à mão").assertDoesNotExist()
+    }
+
+    @Test fun labelWithValuesPerPortionIsConverted() {
+        var draft by mutableStateOf(ProductDraft(source = Source.MANUAL, stock = Stock.HAVE, name = "Barra"))
+        var saved = 0
+        rule.setContent { NutriDespensaTheme { ConfirmScreen(draft, { draft = it(draft) }, {}, {}, { saved++ }) } }
+        rule.onNodeWithText("O rótulo só tem valores por porção").performScrollTo().performClick()
+        rule.onAllNodes(hasSetTextAction())[4].performTextInput("200")
+        rule.onNodeWithText("Converter para 100 g".nb()).performClick()
+        rule.onNodeWithText("Falta o tamanho da porção").assertExists()
+        rule.onAllNodes(hasSetTextAction())[3].performTextInput("40")
+        rule.onNodeWithText("Falta o tamanho da porção").assertDoesNotExist()
+        rule.onNodeWithText("Converter para 100 g".nb()).performClick()
+        rule.waitForIdle()
+        assertEquals(500.0, draft.values.kcal!!, 0.0)
+        assertEquals(0, saved)                                             // converter não guarda
+        rule.onNodeWithText("Valores por 100 g".nb()).assertExists()
+    }
+
+    @Test fun searchThatFindsNothingAtHomeGoesToTheInsaTable() {
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(Diet.empty("d", "Dieta 1"), goals, FoodCatalog(mapOf("n" to nutella), mapOf("b" to broccoli)), listOf(broccoli), true, {}, {}, { _, _ -> }, {}, {})
+        } }
+        rule.onAllNodesWithText("+ Adicionar alimento").onFirst().performClick()
+        rule.onNode(hasSetTextAction()).performTextInput("broc")
+        rule.onNodeWithText("Procurar na tabela INSA").performClick()
+        rule.onNodeWithText("Brócolos (cozidos)").assertIsDisplayed()
+    }
+
+    @Test fun tappingTheHandleExplainsIt() {
+        var hints = 0
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(Diet.empty("d", "Dieta 1"), goals, FoodCatalog(emptyMap(), emptyMap()), emptyList(), true, {}, {}, { _, _ -> }, {}, {}, onDragHint = { hints++ })
+        } }
+        rule.onAllNodesWithContentDescription("Mudar a ordem de", substring = true).onFirst().performClick()
+        assertEquals(1, hints)
+    }
+
+    @Test fun suggestionsAreSplitInTwoGroups() {
+        val diet = dietWith(100.0)
+        val swap = Suggestion(SuggestionType.REPLACE, "Brócolos → Couve", "Da despensa", "+2 kcal", "", diet, reason = "Não tens", missingIn = "Almoço")
+        val add = Suggestion(SuggestionType.ADD, "Atum · 80 g", "Da despensa", "+20 g proteína", "", diet)
+        rule.setContent { NutriDespensaTheme { SuggestionsScreen(SuggestionSession(diet, diet), listOf(swap, add), goals, FoodCatalog(emptyMap(), mapOf("b" to broccoli)), {}, {}, {}, {}, {}) } }
+        val first = rule.onNodeWithText("Não tens em casa").getUnclippedBoundsInRoot().top
+        val second = rule.onNodeWithText("Para chegares às metas").getUnclippedBoundsInRoot().top
+        assertTrue(first < rule.onNodeWithText("Brócolos → Couve".nb()).getUnclippedBoundsInRoot().top)
+        assertTrue(rule.onNodeWithText("Brócolos → Couve".nb()).getUnclippedBoundsInRoot().top < second)
+    }
+
+    @Test fun goalPhraseHidesWhenEnergyIsTyped() {
+        rule.setContent { NutriDespensaTheme { GoalsScreen(profile, Goal.MAINTAIN, Targets(1500.0, 150.0, 300.0, 89.0), {}, editing = true) { _, _ -> } } }
+        rule.onNodeWithText("Comes o mesmo que gastas").assertDoesNotExist()
+        rule.onNodeWithText("Repor valores calculados").performScrollTo().performClick()
+        rule.onNodeWithText("Comes o mesmo que gastas").assertExists()
+    }
+
+    @Test fun savedProductOffersToAddAnother() {
+        var next = 0
+        lateinit var messages: Messages
+        rule.setContent { NutriDespensaTheme { messages = rememberMessages(); MessageHost(messages) } }
+        rule.runOnIdle { messages.showWithNext("Guardado") { next++ } }
+        rule.onNodeWithText("Adicionar outro").performClick()
+        rule.waitForIdle()
+        assertEquals(1, next)
+        rule.runOnIdle { messages.showWithNext("Guardado") { next++ } }
+        rule.waitForIdle()
+        rule.runOnIdle { messages.dropNext() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Adicionar outro").assertDoesNotExist()
+        assertEquals(1, next)
+    }
+
+    @Test fun codeNotFoundCanBeCorrected() {
+        var corrected = 0
+        var camera by mutableStateOf(false)
+        rule.setContent { NutriDespensaTheme { NotFoundBox("5601234567890", camera) { corrected++ } } }
+        rule.onNodeWithText("Corrigir o código").performClick()
+        assertEquals(1, corrected)
+        rule.onNodeWithText("Introduzir à mão").assertDoesNotExist()      // já está nas “Outras formas”
+        camera = true
+        rule.waitForIdle()
+        rule.onNodeWithText("Introduzir à mão").assertDoesNotExist()
+        rule.onNodeWithText("fotografa o rótulo", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun savedNoteShowsOnlyAfterAChange() {
+        var diet by mutableStateOf(dietWith(100.0))
+        rule.mainClock.autoAdvance = false
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(diet, goals, FoodCatalog(emptyMap(), mapOf("b" to broccoli)), emptyList(), true, {}, { diet = it }, { _, _ -> }, {}, {})
+        } }
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Guardado").assertDoesNotExist()
+        diet = dietWith(200.0)
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("Guardado").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(3500)
+        rule.onNodeWithText("Guardado").assertDoesNotExist()
+    }
+
+    @Test fun hugeAmountIsQuestionedAndRemoveIsApart() {
+        var diet by mutableStateOf(dietWith(100.0))
+        rule.setContent { NutriDespensaTheme {
+            DayEditorScreen(diet, goals, FoodCatalog(emptyMap(), mapOf("b" to broccoli)), emptyList(), true, {}, { diet = it }, { _, _ -> }, {}, {})
+        } }
+        rule.onNodeWithText("100 g".nb(), substring = true).performClick()
+        val remove = rule.onNodeWithText("Remover").getUnclippedBoundsInRoot()
+        val cancel = rule.onNodeWithText("Cancelar").getUnclippedBoundsInRoot()
+        assertTrue(cancel.left - remove.right > 24.dp)
+        rule.onNode(hasSetTextAction()).performTextReplacement("20000")
+        rule.onNodeWithText("Confirma se está certo", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Guardar").performClick()                     // só avisa
+        assertEquals(20000.0, diet.allItems.single().grams, 0.0)
+    }
+
+    @Test fun pantrySearchSurvivesAndOffersToAdd() {
+        var added = 0
+        val restore = StateRestorationTester(rule)
+        restore.setContent { NutriDespensaTheme { PantryScreen(listOf(nutella.copy(brand = "Ferrero", packageAmount = 200.0, quantity = 2)), { added++ }, {}, {}, {}) } }
+        rule.onNodeWithText("Ferrero · 2 × 200 g".nb(), substring = false).assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).performTextInput("xpto")
+        restore.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("Nada encontrado com “xpto”.").assertIsDisplayed()
+        rule.onNodeWithText("Adicionar produto").performClick()
+        assertEquals(1, added)
+    }
+
+    @Test fun listCheckboxIsReadWithTheProductName() {
+        val checks = mutableListOf<Boolean>()
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(emptyList(), listOf(nutella.copy(stock = Stock.TO_BUY)), emptyList(), { _, c -> checks += c }, {}, {}, {}, {}, { _, _ -> }, {}) } }
+        rule.onNode(isToggleable() and hasText("Nutella", substring = true)).performClick()
+        assertEquals(listOf(true), checks)
+    }
+
+    @Test fun dietsShowTheGoal() {
+        rule.setContent { NutriDespensaTheme { DaysScreen(listOf(dietWith(100.0)), "d", FoodCatalog(emptyMap(), mapOf("b" to broccoli)), {}, {}, {}, {}, goalKcal = 2100.0) } }
+        rule.onNodeWithText("25 de 2", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun ranOutProductsAreUndoneTogether() {
+        val undone = mutableListOf<String>()
+        lateinit var messages: Messages
+        rule.setContent { NutriDespensaTheme { messages = rememberMessages(); MessageHost(messages) } }
+        rule.runOnIdle { messages.showLeftList("Outro") { undone += "lista" } }
+        rule.runOnIdle { messages.showRanOut("Atum") { undone += "Atum" } }
+        rule.runOnIdle { messages.showRanOut("Massa") { undone += "Massa" } }
+        rule.onNodeWithText("2 produtos passaram para a lista de compras").assertIsDisplayed()
+        rule.onNodeWithText("Anular").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("Massa", "Atum"), undone)
+    }
+
+    @Test fun everythingRemovedFromADietComesBackInOneSave() {
+        val start = Diet("d", "Dieta 1", listOf(Meal("Almoço", listOf("A", "B", "C").map { DietItem(ItemOrigin.PANTRY, it, it, 10.0) }), Meal("Ceia")))
+        var diet = start
+        var saves = 0
+        lateinit var messages: Messages
+        rule.setContent { NutriDespensaTheme { messages = rememberMessages(); MessageHost(messages) } }
+        fun remove(name: String) = rule.runOnIdle {
+            val i = diet.meals[0].items.indexOfFirst { it.name == name }
+            val item = diet.meals[0].items[i]
+            diet = diet.copy(meals = listOf(diet.meals[0].copy(items = diet.meals[0].items - item), diet.meals[1]))
+            messages.showRemoved("d", name, { it.restoreItem("Almoço", 0, i, item) }) { diet = it(diet); saves++ }
+        }
+        remove("A"); remove("C")
+        rule.onNodeWithText("2 removidos da dieta").assertIsDisplayed()
+        rule.onNodeWithText("Anular").performClick()
+        rule.waitForIdle()
+        assertEquals(start, diet)
+        assertEquals(1, saves)
+    }
+
+    @Test fun insaFoodCanBeBoughtByWeight() {
+        var weight = 0.0; var units = 0
+        var product by mutableStateOf(Product("insa-b", broccoli.name, per100 = broccoli.per100, source = Source.INSA, stock = Stock.TO_BUY))
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(listOf(dietWith(150.0)), listOf(product), emptyList(), { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {},
+            generic = mapOf("b" to broccoli), onUnits = { _, n -> units = n }, onWeight = { p, g -> weight = g; product = StockRules.withWeightToBuy(p, g) }) } }
+        rule.onNodeWithText("Escolher quantidade").performClick()
+        rule.onNodeWithText("kg").performClick()
+        rule.onNodeWithText("Guardar").assertIsNotEnabled()
+        rule.onNode(hasSetTextAction()).performTextInput("1,5")
+        rule.onNodeWithText("Guardar").performClick()
+        assertEquals(1500.0, weight, 0.0)
+        rule.onNodeWithText("1,5 kg".nb()).performClick()                 // abre com o peso que lá estava
+        rule.onNode(hasSetTextAction() and hasText("1,5")).assertExists()
+        rule.onNodeWithText("Unidades").performClick()
+        rule.onNodeWithContentDescription("Mais uma unidade").performClick()
+        rule.onNodeWithText("Guardar").performClick()
+        assertEquals(2, units)
+    }
+
+    @Test fun otherProductsAreStillCountedInUnits() {
+        rule.setContent { NutriDespensaTheme { ShoppingScreen(emptyList(), listOf(nutella.copy(stock = Stock.TO_BUY)), emptyList(), { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {}) } }
+        rule.onNodeWithText("1 unidade").performClick()
+        rule.onNodeWithText("kg").assertDoesNotExist()
+    }
+
+    @Test fun pantryButtonKeepsItsTextWhileScrolling() {
+        rule.setContent { NutriDespensaTheme { PantryScreen(List(30) { nutella.copy(id = "$it", name = "Produto $it") }, {}, {}, {}, {}) } }
+        rule.onNodeWithText("Adicionar", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+        rule.waitForIdle()
+        rule.onNodeWithText("Adicionar", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun offlineBannerOnlyPromisesWhatIsTrue() {
+        var signedIn by mutableStateOf(false)
+        rule.setContent { NutriDespensaTheme { OfflineBanner(2, signedIn) } }
+        rule.onNodeWithText("Sem rede. Liga-te à internet para entrar.").assertIsDisplayed()
+        signedIn = true
+        rule.waitForIdle()
+        rule.onNodeWithText("Podes continuar a usar a app.", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun dietNameCannotBeRepeated() {
+        var created = 0
+        rule.setContent { NutriDespensaTheme { DaysScreen(listOf(dietWith(100.0)), "d", FoodCatalog(emptyMap(), mapOf("b" to broccoli)), {}, {}, { created++ }, {}, goalKcal = 2100.0) } }
+        rule.onNodeWithText("Nova dieta", useUnmergedTree = true).performClick()
+        rule.onNode(hasSetTextAction()).performTextReplacement("dieta 1")
+        rule.onNodeWithText("Já tens esta dieta").assertIsDisplayed()
+        rule.onNodeWithText("Criar").assertIsNotEnabled()
+        assertEquals(0, created)
     }
 }

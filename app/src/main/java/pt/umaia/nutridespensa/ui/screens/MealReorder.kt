@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.delay
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -75,7 +78,7 @@ class MealDragState {
 
 /** Pega “=” de uma refeição. Também se move com ações do leitor de ecrã, sem arrastar. */
 @Composable
-fun MealDragHandle(state: MealDragState, index: Int, count: Int, name: String, onMove: (from: Int, to: Int) -> Unit) {
+fun MealDragHandle(state: MealDragState, index: Int, count: Int, name: String, onTap: () -> Unit = {}, onMove: (from: Int, to: Int) -> Unit) {
     var handle by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val move by rememberUpdatedState(onMove)
     fun follow(position: Offset) {
@@ -84,7 +87,7 @@ fun MealDragHandle(state: MealDragState, index: Int, count: Int, name: String, o
         state.fingerY = area.localPositionOf(h, position).y
     }
     Box(
-        Modifier.size(48.dp)
+        Modifier.size(48.dp).clip(CircleShape)
             .onGloballyPositioned { handle = it }
             .semantics {
                 contentDescription = "Mudar a ordem de $name"
@@ -93,6 +96,8 @@ fun MealDragHandle(state: MealDragState, index: Int, count: Int, name: String, o
                     if (index < count - 1) CustomAccessibilityAction("Mover para baixo") { move(index, index + 1); true } else null,
                 )
             }
+            // Um toque sem arrastar explica para que serve.
+            .clickable(onClickLabel = "Como mudar a ordem", onClick = onTap)
             .pointerInput(index, count) {
                 detectDragGestures(
                     onDragStart = { follow(it); state.startY = state.fingerY; state.row = 0f; state.from = index },

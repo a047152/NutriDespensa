@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.domain
 
+import pt.umaia.nutridespensa.data.Source
 import pt.umaia.nutridespensa.data.Product
 import pt.umaia.nutridespensa.data.Stock
 
@@ -89,8 +90,8 @@ object StockRules {
 
     /** Comprou: o que estava por comprar junta-se ao que já há em casa. */
     fun bought(p: Product): Product =
-        if (p.stock == Stock.TO_BUY) p.copy(stock = Stock.HAVE, extraToBuy = 0, inCart = false)
-        else p.copy(quantity = plus(p.quantity, p.extraToBuy), extraToBuy = 0, inCart = false)
+        if (p.stock == Stock.TO_BUY) p.copy(stock = Stock.HAVE, extraToBuy = 0, inCart = false, unitsChosen = false)
+        else p.copy(quantity = plus(p.quantity, p.extraToBuy), extraToBuy = 0, inCart = false, unitsChosen = false)
 
     /** Botões “−” e “+” da despensa: mais ou menos uma embalagem, nunca abaixo de 1. */
     fun changeQuantity(p: Product, delta: Int): Product = p.copy(quantity = (p.quantity + delta).coerceIn(1, MAX))
@@ -102,12 +103,21 @@ object StockRules {
 
     /** Lista de compras, “Adicionar da despensa”: quer comprar mais, mas continua a tê-lo em casa. */
     fun buyMore(p: Product, units: Int): Product =
-        if (p.stock == Stock.TO_BUY) p else p.copy(extraToBuy = units.coerceIn(1, MAX), inCart = false)
+        if (p.stock == Stock.TO_BUY) p else p.copy(extraToBuy = units.coerceIn(1, MAX), inCart = false, unitsChosen = true)
 
     /** Lista de compras: muda só as embalagens a comprar. */
     fun withUnitsToBuy(p: Product, units: Int): Product = units.coerceIn(1, MAX).let {
-        if (p.stock == Stock.TO_BUY) p.copy(quantity = it) else p.copy(extraToBuy = it)
+        if (p.stock == Stock.TO_BUY) p.copy(quantity = it, unitsChosen = true) else p.copy(extraToBuy = it, unitsChosen = true)
     }
+
+    /** Alimentos da tabela INSA compram-se muitas vezes a peso (batatas, cenouras). Só enquanto não houver em casa, para não mudar o que lá está. */
+    fun canWeigh(p: Product) = p.source == Source.INSA && p.stock == Stock.TO_BUY && p.packageUnit == "g"
+
+    /** Lista de compras: quer [grams] ao todo, em vez de um número de unidades. */
+    fun withWeightToBuy(p: Product, grams: Double): Product = p.copy(packageAmount = grams, packageUnit = "g", quantity = 1, unitsChosen = true)
+
+    /** Lista de compras: volta a contar em unidades um alimento que estava a peso. */
+    fun withoutWeight(p: Product): Product = if (canWeigh(p)) p.copy(packageAmount = null) else p
 
     /** Editar produto: quantos há em casa e quantos faltam comprar. Se não houver nenhum em casa, fica só por comprar. */
     fun withUnits(have: Int, toBuy: Int): Units =

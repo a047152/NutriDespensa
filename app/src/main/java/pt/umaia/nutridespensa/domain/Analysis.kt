@@ -45,10 +45,14 @@ class FoodCatalog(
     }
 
     /** Nomes dos alimentos da dieta que não há em casa, sem repetir. */
-    fun missingNames(diet: Diet): List<String> = diet.allItems.filter { toBuy(it) != null }.map { it.name }.distinct()
+    fun missingNames(diet: Diet): List<String> = diet.allItems.filter { toBuy(it) != null }.map(::listName).distinct()
+
+    /** O nome com que o alimento aparece nos ecrãs: “Batata, cozida” da tabela INSA fica “Batata (cozida)”. */
+    fun listName(item: DietItem): String =
+        if (item.origin == ItemOrigin.INSA || products[item.refId]?.source == Source.INSA) Search.displayName(item.name) else item.name
 
     /** Alimentos da dieta cujo produto foi apagado: não têm valores e por isso não entram nas contas. */
-    fun withoutValues(diet: Diet): List<String> = diet.allItems.filterNot(::exists).map { it.name }.distinct()
+    fun withoutValues(diet: Diet): List<String> = diet.allItems.filterNot(::exists).map(::listName).distinct()
 
     fun totals(item: DietItem): Totals = per100(item)?.forGrams(item.grams) ?: Totals()
 

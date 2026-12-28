@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.domain
 
+import pt.umaia.nutridespensa.ui.screens.dietNameError
 import pt.umaia.nutridespensa.ui.screens.copyDietName
 import pt.umaia.nutridespensa.ui.SuggestionSession
 import pt.umaia.nutridespensa.ui.nb
@@ -490,7 +491,7 @@ class SubstituteTest {
         val d = Diet("d", "Dieta", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.INSA, "t", turkey.name, 100.0)))))
         val fromPantry = engine(tuna, generic = listOf(turkey, hake)).suggest(d).swaps().single()
         assertEquals("Atum", fromPantry.foodId)
-        assertEquals("Não tens Peru, peito, grelhado em casa · Almoço", fromPantry.reason)
+        assertEquals("Não tens Peru, peito (grelhado) em casa · Almoço", fromPantry.reason)
         // Sem nada parecido em casa, propõe outro da tabela; depois de aplicado, não propõe logo trocá-lo outra vez.
         val e = engine(oil, generic = listOf(turkey, hake))
         val swap = e.suggest(d).swaps().single()
@@ -810,5 +811,109 @@ class SuggestionTextTest {
     @Test fun foodsWithoutValuesAreListed() {
         val diet = Diet("d", "Dieta 1", listOf(Meal("Lanche", listOf(DietItem(ItemOrigin.PANTRY, "x", "Antigo", 40.0)))))
         assertEquals(listOf("Antigo"), FoodCatalog(emptyMap(), emptyMap()).withoutValues(diet))
+    }
+
+    @Test fun preparationIsSplitFromTheName() {
+        assertEquals("Batata" to "cozida", Search.splitPreparation("Batata, cozida"))
+        assertEquals("Massa (esparguete, cozida)", Search.displayName("Massa (esparguete), cozida"))
+        assertEquals("Arroz integral" to "cru", Search.splitPreparation("Arroz integral cru"))
+        assertEquals("Feijão encarnado, seco, demolhado" to "cozido", Search.splitPreparation("Feijão encarnado, seco, demolhado, cozido"))
+        assertEquals("Pão de forma" to null, Search.splitPreparation("Pão de forma"))
+        assertEquals("Assado" to null, Search.splitPreparation("Assado"))
+    }
+
+    @Test fun rawAndCookedOfTheSameFoodAreTogetherOnTheList() {
+        val foods = listOf("Cenoura, crua", "Brócolos, cozidos", "Couve").map { GenericFood(it, it, "Hortícolas", Nutrients(kcal = 25.0)) }
+        val diet = Diet("d", "Dia", listOf(Meal("Almoço", foods.map { DietItem(ItemOrigin.INSA, it.id, it.name, 80.0) })))
+        val raw = Product("x", "Brócolos", per100 = Nutrients(), source = Source.MANUAL, stock = Stock.TO_BUY)
+        val lines = shoppingLines(listOf(diet), mapOf(raw.id to raw), foods.associateBy { it.id })
+        assertEquals(listOf("Brócolos", "Brócolos, cozidos", "Cenoura, crua", "Couve"), lines.map { it.product.name })
+        assertEquals(listOf(null, "Brócolos", null, null), lines.map { it.sameAs })
+        assertEquals(listOf(true, false, false, false), lines.map { it.counted })
+        // Um nome escrito pela pessoa não se divide.
+        assertEquals("Feijão cozido" to null, shoppingLines(emptyList(), mapOf("f" to raw.copy(id = "f", name = "Feijão cozido"))).single().nameParts)
+    }
+
+    @Test fun shortcutsFollowTheUsualPortion() {
+        assertEquals(listOf(5, 10, 15, 20), SuggestionEngine.shortcuts(Nutrients(kcal = 822.0)))
+        assertEquals(listOf(10, 20, 30, 50), SuggestionEngine.shortcuts(Nutrients(kcal = 600.0)))
+        assertEquals(listOf(50, 100, 150, 200), SuggestionEngine.shortcuts(Nutrients(kcal = 60.0)))
+        assertEquals(listOf(50, 100, 150, 200), SuggestionEngine.shortcuts(null))
+    }
+
+    @Test fun differencesUnderOneGramAreHiddenExceptTheOneToFix() {
+        val small = Totals() + Nutrients(kcal = 32.0, protein = 0.4, carbs = 3.0, salt = 0.6).forGrams(100.0)
+        assertEquals("+3 g carboidratos, +32 kcal", SuggestionEngine.differenceText(small))
+        assertEquals("+0,6 g sal, +32 kcal", SuggestionEngine.effectText(small, Nutrient.SALT))
+        assertEquals("valores quase iguais", SuggestionEngine.differenceText(Totals()))
+    }
+
+    @Test fun sameFoodInAMealIsSummed() {
+        val egg = DietItem(ItemOrigin.INSA, "ovo", "Ovo", 50.0)
+        val diet = Diet("d", "Dia", listOf(Meal("Almoço", listOf(egg)), Meal("Jantar")))
+        assertEquals(listOf(egg.copy(grams = 110.0)), diet.addItem(0, egg.copy(grams = 60.0)).meals[0].items)
+        assertEquals(listOf(egg), diet.addItem(1, egg).meals[1].items)
+        // O mesmo id noutra origem é outro alimento.
+        assertEquals(2, diet.addItem(0, egg.copy(origin = ItemOrigin.PANTRY)).meals[0].items.size)
+        // Uma sugestão de adicionar também soma, na refeição escolhida.
+        val proposed = diet.copy(meals = listOf(diet.meals[0], Meal("Jantar", listOf(egg.copy(grams = 30.0)))))
+        val added = Suggestion(SuggestionType.ADD, "Ovo", "Tabela INSA", "", "", proposed, mealIdx = 1).inMeal(0).result
+        assertEquals(listOf(egg.copy(grams = 80.0)), added.meals[0].items)
+        assertEquals(emptyList<DietItem>(), added.meals[1].items)
+    }
+
+    @Test fun missingFoodsHaveTheNameOfTheShoppingList() {
+        val potato = GenericFood("b", "Batata, cozida", "Tubérculos", Nutrients(kcal = 80.0))
+        val diet = Diet("d", "Dia", listOf(Meal("Almoço", listOf(DietItem(ItemOrigin.INSA, "b", potato.name, 100.0)))))
+        assertEquals(listOf("Batata (cozida)"), FoodCatalog(emptyMap(), mapOf("b" to potato)).missingNames(diet))
+        assertEquals("Pão de forma", Search.displayName("Pão de forma"))
+    }
+}
+
+class NamesAndWeightTest {
+    private val potato = Product("insa-p", "Batata, cozida", per100 = Nutrients(kcal = 80.0), source = Source.INSA, stock = Stock.TO_BUY)
+
+    @Test fun insaNamesReadTheSameEverywhere() {
+        val typed = potato.copy(id = "t", name = "Feijão cozido", source = Source.MANUAL)
+        val c = FoodCatalog(mapOf("insa-p" to potato, "t" to typed), emptyMap())
+        assertEquals("Batata (cozida)", c.listName(DietItem(ItemOrigin.INSA, "p", "Batata, cozida", 1.0)))
+        assertEquals("Batata (cozida)", c.listName(DietItem(ItemOrigin.PANTRY, "insa-p", "Batata, cozida", 1.0)))
+        assertEquals("Feijão cozido", c.listName(DietItem(ItemOrigin.PANTRY, "t", "Feijão cozido", 1.0)))
+    }
+
+    @Test fun weightReplacesUnitsAndBack() {
+        val p = StockRules.withWeightToBuy(potato.copy(quantity = 3), 1500.0)
+        assertEquals(1500.0 to 1, p.packageAmount to p.unitsToBuy)
+        assertEquals(1500.0, StockRules.bought(p).packageAmount)
+        val back = StockRules.withUnitsToBuy(StockRules.withoutWeight(p), 2)
+        assertEquals(null to 2, back.packageAmount to back.unitsToBuy)
+        // Um produto com embalagem própria, ou que já há em casa, não perde o peso dela.
+        assertFalse(StockRules.canWeigh(p.copy(source = Source.LABEL)))
+        assertEquals(1500.0, StockRules.withoutWeight(p.copy(stock = Stock.HAVE)).packageAmount)
+    }
+
+    @Test fun productNamesStopAtSixtyLetters() {
+        val full = "a".repeat(60)
+        assertEquals(full, Search.limitName("a".repeat(59), full + "bb".drop(2)))
+        assertEquals(full, Search.limitName(full, full + "b"))
+        assertEquals(full, Search.limitName(full, "b$full"))                  // a meio não corta o fim
+        assertEquals("a".repeat(79), Search.limitName("a".repeat(80), "a".repeat(79)))
+        val long = "Iogurte grego natural ".repeat(4)
+        assertTrue(Search.shortName(long).length <= 60 && long.startsWith(Search.shortName(long) + " "))
+    }
+
+    @Test fun dietNamesAreUniqueAndShort() {
+        val diets = listOf(Diet.empty("a", "Dieta 1"), Diet.empty("b", "Verão"))
+        assertEquals("Já tens esta dieta", dietNameError(diets, " dieta 1 "))
+        assertEquals(null, dietNameError(diets, "Dieta 1", current = "Dieta 1"))
+        assertEquals("Já tens esta dieta", dietNameError(diets, "Verão", current = "Dieta 1"))
+        assertEquals("Usa até 30 letras", dietNameError(diets, "a".repeat(31)))
+        assertEquals(30, copyDietName(diets, "a".repeat(30)).length)
+    }
+
+    @Test fun restoredFoodFindsItsMealAfterAMove() {
+        val item = DietItem(ItemOrigin.PANTRY, "x", "X", 10.0)
+        val moved = Diet.empty("d", "D").moveMeal(0, 3)
+        assertEquals(listOf(item), moved.restoreItem("Pequeno-almoço", 0, 0, item).meals[3].items)
     }
 }

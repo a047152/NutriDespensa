@@ -1,5 +1,16 @@
 package pt.umaia.nutridespensa.ui
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.FlowRow
+import pt.umaia.nutridespensa.domain.Measure
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
@@ -135,8 +146,11 @@ fun fmtAmount(v: Double, unit: String): String =
 
 private val beforeUnit = Regex("(?<=\\d) (?=(?:g|kg|ml|L|kcal|cm)\\b|%)")
 
-/** Cola o número à unidade, para “30” e “g” nunca ficarem em linhas diferentes. */
-fun String.nb(): String = replace(beforeUnit, "\u00A0").replace("kcal /100", "kcal\u00A0/100")
+/** Cola o número à unidade, para “30” e “g” nunca ficarem em linhas diferentes. O mesmo com “2 × 1 kg”. */
+fun String.nb(): String = replace(beforeUnit, "\u00A0").replace(" × ", "\u00A0×\u00A0").replace("kcal /100", "kcal\u00A0/100")
+
+/** Peso de um alimento numa dieta: “2,5”, “30”, “250”. Arredondar às unidades mudava o que a pessoa escreveu. */
+fun fmtGrams(v: Double): String = fmt(v, 1)
 
 /** Converte texto escrito pelo utilizador ("6,2" ou "6.2") em número. */
 fun parseNum(s: String): Double? = s.trim().replace(',', '.').toDoubleOrNull()
@@ -191,9 +205,9 @@ fun TopAction(text: String, icon: ImageVector? = null, color: Color = Nd.Green, 
     }
 }
 
-/** Faixa “Sem rede” (estado offline transversal). */
+/** Faixa “Sem rede” (estado offline transversal). Sem sessão iniciada não se pode usar a app: só diz como entrar. */
 @Composable
-fun OfflineBanner(pending: Int) {
+fun OfflineBanner(pending: Int, signedIn: Boolean = true) {
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             .background(Nd.OfflineBg, RoundedCornerShape(10.dp))
@@ -203,8 +217,8 @@ fun OfflineBanner(pending: Int) {
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("Sem rede. ") }
-                append("Podes continuar a usar a app.")
-                if (pending > 0) append(" $pending ${if (pending == 1) "alteração sincroniza" else "alterações sincronizam"} quando voltar a ligação.")
+                append(if (signedIn) "Podes continuar a usar a app." else "Liga-te à internet para entrar.")
+                if (signedIn && pending > 0) append(" $pending ${if (pending == 1) "alteração sincroniza" else "alterações sincronizam"} quando voltar a ligação.")
             },
             color = Nd.OfflineText, style = MaterialTheme.typography.bodySmall,
         )
@@ -340,7 +354,8 @@ fun Field(
     val fill = if (error != null) Nd.RedBg else if (warning != null) Nd.OrangeField else Color.White
     var showPassword by remember { mutableStateOf(false) }
     // O cursor e a seleção guardam-se aqui; o texto é sempre o de quem chama, que o pode filtrar.
-    var state by remember { mutableStateOf(TextFieldValue(value)) }
+    // Numa janela que já abre com texto, o cursor começa no fim, pronto a continuar ou a apagar.
+    var state by remember { mutableStateOf(TextFieldValue(value, if (autoFocus) TextRange(value.length) else TextRange.Zero)) }
     val shown = state.copy(text = value)
     SideEffect { if (shown.selection != state.selection || shown.composition != state.composition) state = shown }
     var last by remember(value) { mutableStateOf(value) }
@@ -413,27 +428,50 @@ fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = M
     }),
 )
 
-/** Janela para mudar uma quantidade: com − e +, ou a escrever o número. */
+/** O máximo que se pode pôr na lista de compras de um alimento a peso. */
+private const val MAX_GRAMS = 99_000.0
+
+/**
+ * Janela para mudar uma quantidade: com − e +, ou a escrever o número.
+ * Com [onSaveGrams], também se pode escolher um peso em g ou kg; [grams] é o que já estava escolhido.
+ */
 @Composable
-fun QuantityDialog(title: String, name: String, value: Int, onDismiss: () -> Unit, max: Int = 99, min: Int = 1, onSave: (Int) -> Unit) {
-    var text by remember { mutableStateOf("$value") }
-    val n = text.toIntOrNull()?.takeIf { it in min..max }
+fun QuantityDialog(
+    title: String, name: String, value: Int, onDismiss: () -> Unit, max: Int = 99, min: Int = 1,
+    grams: Double? = null, onSaveGrams: ((Double) -> Unit)? = null, onSave: (Int) -> Unit,
+) {
+    /** Null = em unidades. */
+    var measure by remember { mutableStateOf(if (onSaveGrams != null && grams != null) Measure.forAmount(grams, "g") else null) }
+    var text by remember { mutableStateOf(measure?.let { fmtInput(grams!! / it.factor, 3) } ?: "$value") }
+    val m = measure
+    val n = if (m == null) text.toIntOrNull()?.takeIf { it in min..max } else null
+    val weight = if (m != null) parseNum(text)?.times(m.factor)?.takeIf { it > 0 && it <= MAX_GRAMS } else null
+    fun save() { if (weight != null) onSaveGrams?.invoke(weight) else if (n != null) onSave(n) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(name, style = MaterialTheme.typography.bodyMedium, color = Nd.Text)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StepButton("−", "Menos uma unidade", n != null && n > min) { text = "${n!! - 1}" }
-                    Field(null, text, { t -> text = t.filter(Char::isDigit).take(2) }, Modifier.weight(1f), keyboardType = KeyboardType.Number,
-                        onDone = { n?.let(onSave) }, autoFocus = true, selectAll = true)
-                    StepButton("+", "Mais uma unidade", n != null && n < max) { text = "${n!! + 1}" }
+                if (onSaveGrams != null) FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Unidades", m == null, padding = 14.dp) { if (m != null) { measure = null; text = "1" } }
+                    listOf(Measure.G, Measure.KG).forEach { to ->
+                        // De g para kg o peso é o mesmo; de unidades para peso não há conta possível.
+                        Pill(to.label, m == to, padding = 14.dp) { if (m != to) { text = weight?.let { fmtInput(it / to.factor, 3) } ?: ""; measure = to } }
+                    }
                 }
-                if (n == null) Text("Escreve um número de $min a $max.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (m == null) StepButton(R.drawable.ic_remove, "Menos uma unidade", n != null && n > min) { text = "${n!! - 1}" }
+                    Field(null, text, { t -> text = if (m == null) t.filter(Char::isDigit).take(2) else t.filter { it.isDigit() || it in ",." }.take(6) },
+                        Modifier.weight(1f), suffix = m?.label, keyboardType = if (m == null) KeyboardType.Number else KeyboardType.Decimal,
+                        onDone = ::save, autoFocus = true, selectAll = true)
+                    if (m == null) StepButton(R.drawable.ic_add, "Mais uma unidade", n != null && n < max) { text = "${n!! + 1}" }
+                }
+                if (m == null && n == null) Text("Escreve um número de $min a $max.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
+                if (m != null && weight == null && text.isNotEmpty()) Text("Escreve um peso até 99 kg.".nb(), style = MaterialTheme.typography.labelSmall, color = Nd.Red)
             }
         },
-        confirmButton = { TextButton(enabled = n != null, onClick = { onSave(n!!) }) { Text("Guardar") } },
+        confirmButton = { TextButton(enabled = n != null || weight != null, onClick = ::save) { Text("Guardar") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
@@ -443,12 +481,13 @@ fun QuantityDialog(title: String, name: String, value: Int, onDismiss: () -> Uni
 /** Chip em pílula; selecionado fica verde-claro com contorno verde. */
 @Composable
 fun Pill(text: String, selected: Boolean, padding: Dp = 18.dp, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
     Box(
-        Modifier.clip(RoundedCornerShape(50))
+        Modifier.pressScale(source).clip(RoundedCornerShape(50))
             .background(if (selected) Nd.GreenSoft else Color.White)
             .border(1.dp, if (selected) Nd.Green else Nd.Border, RoundedCornerShape(50))
             // O leitor de ecrã diz qual está escolhida.
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected, source, LocalIndication.current, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(horizontal = padding, vertical = 7.dp),
         contentAlignment = Alignment.Center,
@@ -466,25 +505,26 @@ fun scaledWidth(width: Int): Dp = with(LocalDensity.current) { width.sp.toDp() }
 fun Stepper(value: Int, onChange: (Int) -> Unit, question: String, name: String, range: IntRange = 1..99) {
     var typing by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        StepButton("−", "Menos uma unidade", value - 1 in range) { onChange(value - 1) }
+        StepButton(R.drawable.ic_remove, "Menos uma unidade", value - 1 in range) { onChange(value - 1) }
         Box(Modifier.width(scaledWidth(32)).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
             .clickable(onClickLabel = "Escrever a quantidade", role = Role.Button) { typing = true }, contentAlignment = Alignment.Center) {
             Text("$value", style = MaterialTheme.typography.titleMedium, color = Nd.Ink, textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
         }
-        StepButton("+", "Mais uma unidade", value + 1 in range) { onChange(value + 1) }
+        StepButton(R.drawable.ic_add, "Mais uma unidade", value + 1 in range) { onChange(value + 1) }
     }
     if (typing) QuantityDialog(question, name, value, onDismiss = { typing = false }, max = range.last, min = range.first) { typing = false; onChange(it) }
 }
 
 @Composable
-private fun StepButton(symbol: String, description: String, on: Boolean, onClick: () -> Unit) {
+private fun StepButton(icon: Int, description: String, on: Boolean, onClick: () -> Unit) {
+        val source = remember { MutableInteractionSource() }
         Box(
-            Modifier.size(48.dp).clip(RoundedCornerShape(50))
+            Modifier.size(48.dp).pressScale(source).clip(RoundedCornerShape(50))
                 .border(1.5.dp, if (on) Nd.Green else Nd.Off, RoundedCornerShape(50))
-                .clickable(enabled = on, role = Role.Button, onClick = onClick)
+                .clickable(source, LocalIndication.current, enabled = on, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
-        ) { Text(symbol, style = MaterialTheme.typography.titleMedium, color = if (on) Nd.GreenDark else Nd.Off) }
+        ) { Icon(painterResource(icon), contentDescription = null, tint = if (on) Nd.GreenDark else Nd.Off) }
 }
 
 /** Etiqueta em pílula com contorno (origem, estado na despensa, tipo de sugestão). */
@@ -499,7 +539,7 @@ fun Tag(text: String, color: Color = Nd.Text, border: Color = Nd.Border, backgro
     }
 }
 
-/** Etiqueta verde-clara (ex.: “ativa” na lista de dietas). */
+/** Etiqueta verde-clara (ex.: “hoje” na lista de dietas). */
 @Composable
 fun SoftTag(text: String) = Tag(text, color = Nd.GreenDark, border = Nd.Border, background = Nd.GreenSoft)
 
@@ -569,6 +609,34 @@ fun WarnText(bold: String, rest: String) = Text(
     color = Nd.OrangeText, style = MaterialTheme.typography.bodySmall,
 )
 
+/** O botão flutuante mostra o texto no topo da lista. Ao deslizar fica só o “+”, para não tapar os botões das linhas. */
+@Composable
+fun LazyListState.atTop(): Boolean {
+    val top by remember(this) { derivedStateOf { firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset < 8 } }
+    return top
+}
+
+/**
+ * Fecha um painel com um botão: primeiro desce, como quando se arrasta, e só depois faz a ação.
+ * Um segundo toque enquanto desce não conta.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberSheetClose(state: SheetState): (() -> Unit) -> Unit {
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    return { action ->
+        if (!closing) {
+            closing = true
+            scope.launch {
+                // Se um toque fora do painel interromper a descida, a ação faz-se na mesma.
+                try { state.hide() } catch (_: CancellationException) { ensureActive() }
+                action()
+            }
+        }
+    }
+}
+
 /** Título pequeno de secção (ex.: “Pequeno-almoço”, “Adicionar produto”). */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
@@ -601,7 +669,7 @@ fun uniqueKeys(names: List<String>): List<String> {
 }
 
 @Composable
-fun Divider() = HorizontalDivider(color = Nd.Box)
+fun Divider() = HorizontalDivider(color = Nd.Divider)
 
 // ---------------------------------------------------------------- Progresso
 

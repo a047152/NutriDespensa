@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.ui
 
+import pt.umaia.nutridespensa.domain.Search
 import kotlinx.coroutines.withTimeout
 import pt.umaia.nutridespensa.domain.GoalCalculator
 import kotlinx.coroutines.tasks.await
@@ -292,7 +293,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startFromReading(values: Nutrients, source: Source, stock: Stock, perPortion: Boolean, millis: Long?, engine: String?,
                          name: String = "", brand: String? = null, barcode: String? = null, packageSize: PackageSize? = null) {
         openDraft(ProductDraft(
-            name = name, brand = brand, barcode = barcode, values = values, source = source, stock = stock,
+            name = Search.shortName(name), brand = brand, barcode = barcode, values = values, source = source, stock = stock,
             issues = NutrientValidator.issues(values), perPortionWarning = perPortion,
             readMillis = millis, engine = engine,
             packageAmount = packageSize?.amount, packageUnit = packageSize?.unit ?: "g", packageDetected = packageSize != null,
@@ -320,6 +321,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 per100 = d.values, source = d.source, stock = d.stock,
                 packageAmount = d.packageAmount, packageUnit = d.packageUnit, quantity = d.quantity,
                 extraToBuy = if (d.stock == Stock.HAVE) d.extraToBuy else 0,
+                // O formulário mostra a quantidade: quem o guarda aceitou-a.
+                unitsChosen = true,
                 // Mantém a marca da lista, exceto se já não há nada a comprar ou se foi lido outra vez.
                 inCart = d.inCart && d.repeatedOf == null && (d.stock == Stock.TO_BUY || d.extraToBuy > 0),
             )
@@ -334,9 +337,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Lista de compras: quantas embalagens se querem comprar. Devolve logo, sem abrir o formulário. */
-    fun setUnitsToBuy(p: Product, units: Int) = saveListed(StockRules.withUnitsToBuy(p, units))
+    fun setUnitsToBuy(p: Product, units: Int) = saveListed(StockRules.withUnitsToBuy(StockRules.withoutWeight(p), units))
+    fun setWeightToBuy(p: Product, grams: Double) = saveListed(StockRules.withWeightToBuy(p, grams))
 
     fun markRanOut(p: Product) = repo?.saveStock(StockRules.ranOut(p))
+    /** Anular: volta às quantidades e ao estado que o produto tinha. */
+    fun restoreStock(p: Product) { repo?.saveStock(p) }
     fun deleteProduct(id: String) = repo?.deleteProduct(id)
     /** Anular: volta a gravar o produto tal como estava, com o mesmo id (as dietas que o usam continuam certas). */
     fun restoreProduct(p: Product) = repo?.saveProduct(p)
@@ -376,9 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (wasActive) setActiveDiet(d.id)
     }
 
-    fun addItem(diet: Diet, mealIdx: Int, item: DietItem) = saveDiet(
-        diet.copy(meals = diet.meals.mapIndexed { i, m -> if (i == mealIdx) m.copy(items = m.items + item) else m })
-    )
+    fun addItem(diet: Diet, mealIdx: Int, item: DietItem) = saveDiet(diet.addItem(mealIdx, item))
 
     fun updateItem(diet: Diet, mealIdx: Int, itemIdx: Int, item: DietItem?) = saveDiet(
         diet.copy(meals = diet.meals.mapIndexed { i, m ->
@@ -386,23 +390,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         })
     )
 
-    /** Anular: volta a pôr a refeição, com os alimentos, no sítio de onde saiu. */
-    fun restoreMeal(dietId: String, index: Int, meal: Meal) {
-        diets.value.firstOrNull { it.id == dietId }?.let { saveDiet(it.restoreMeal(index, meal)) }
+    /** Muda a dieta como está agora, numa só gravação. */
+    fun editDiet(dietId: String, change: (Diet) -> Diet) {
+        diets.value.firstOrNull { it.id == dietId }?.let { saveDiet(change(it)) }
     }
 
     /** Anular uma troca: repõe [old] se o substituto [new] ainda estiver no mesmo sítio. */
     fun undoReplace(dietId: String, mealIdx: Int, itemIdx: Int, old: DietItem, new: DietItem) {
         val diet = diets.value.firstOrNull { it.id == dietId } ?: return
         if (diet.meals.getOrNull(mealIdx)?.items?.getOrNull(itemIdx) == new) updateItem(diet, mealIdx, itemIdx, old)
-    }
-
-    /** Anular: volta a pôr o alimento na refeição de onde saiu. */
-    fun restoreItem(dietId: String, mealIdx: Int, itemIdx: Int, item: DietItem) {
-        val diet = diets.value.firstOrNull { it.id == dietId } ?: return
-        saveDiet(diet.copy(meals = diet.meals.mapIndexed { i, m ->
-            if (i != mealIdx) m else m.copy(items = m.items.toMutableList().apply { add(itemIdx.coerceAtMost(size), item) })
-        }))
     }
 
     // ---------------- Sugestões e comparação (11, 12) ----------------
@@ -448,9 +444,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _suggestionSession.value = s.copy(ignored = emptySet())
     }
 
-    fun undoSuggestions() {
-        val s = _suggestionSession.value ?: return
+    /** Desfaz tudo o que se aplicou. Devolve como anular. */
+    fun undoSuggestions(): () -> Unit {
+        val s = _suggestionSession.value ?: return {}
         _suggestionSession.value = SuggestionSession(s.original, s.original)
+        return { backTo(s) }
     }
 
     /** Guarda a versão com sugestões. A sessão passa a ter essa versão como original (sem alterações pendentes). */

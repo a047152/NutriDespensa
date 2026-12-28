@@ -1,5 +1,7 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.domain.Search
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.platform.LocalFocusManager
 import pt.umaia.nutridespensa.ui.DangerButton
 import pt.umaia.nutridespensa.ui.nb
@@ -113,6 +115,12 @@ fun ConfirmScreen(
     // “Falta o nome” só aparece depois de mexer no campo (o botão de guardar já o diz desde o início).
     var nameTouched by rememberSaveable { mutableStateOf(false) }
     var portion by rememberSaveable { mutableStateOf("") }
+    // Rótulo só com valores por porção, copiado à mão: escrevem-se assim e a app converte-os antes de se poder guardar.
+    var byPortion by rememberSaveable { mutableStateOf(false) }
+    // “Falta o tamanho da porção” só aparece depois de se tentar converter.
+    var portionAsked by rememberSaveable { mutableStateOf(false) }
+    // Produto novo à mão: abre já a escrever o nome.
+    val startsOnName = remember { draft.editingId == null && draft.source == Source.MANUAL && draft.name.isBlank() }
 
     // Escrito à mão ou lido, a verificação é a mesma. Ao editar, só trava o Guardar se os valores tiverem mudado.
     val open = draft.openIssues()
@@ -126,6 +134,7 @@ fun ConfirmScreen(
     var tried by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val nameFocus = remember { FocusRequester() }
+    val portionFocus = remember { FocusRequester() }
     val packageFocus = remember { FocusRequester() }
     val valueFocus = remember { Nutrient.entries.associateWith { FocusRequester() } }
     val canSave = draft.name.isNotBlank() && !blocked && missingRequired.isEmpty() && !packageInvalid
@@ -136,7 +145,22 @@ fun ConfirmScreen(
         onChange { it.copy(values = it.values.with(n, v), confirmed = it.confirmed - n) }
     }
 
+    /** Passa os valores escritos de uma porção para 100 g. */
+    fun convertPortion(): Boolean {
+        val f = 100.0 / (parseNum(portion)?.takeIf { it > 0 } ?: return false)
+        Nutrient.entries.forEach { n -> draft.values[n]?.let { setValue(n, fmtInput(it * f)) } }
+        portion = ""
+        return true
+    }
+
     fun submit() {
+        if (byPortion) {
+            // Os valores convertidos ficam à vista: só o toque seguinte é que guarda.
+            if (Nutrient.entries.none { draft.values[it] != null }) valueFocus.getValue(Nutrient.KCAL).requestFocus()
+            else if (convertPortion()) { byPortion = false; focusManager.clearFocus() }
+            else { portionAsked = true; portionFocus.requestFocus() }
+            return
+        }
         if (canSave) return onSave()
         tried = true
         settled = open.keys
@@ -189,8 +213,7 @@ fun ConfirmScreen(
                             "Converter para 100 g",
                             enabled = (parseNum(portion) ?: 0.0) > 0,
                             onClick = {
-                                val f = 100.0 / parseNum(portion)!!
-                                Nutrient.entries.forEach { n -> draft.values[n]?.let { setValue(n, fmtInput(it * f)) } }
+                                convertPortion()
                                 onChange { it.copy(perPortionWarning = false) }
                             },
                         )
@@ -198,16 +221,16 @@ fun ConfirmScreen(
                 }
             }
 
-            Field("Nome", draft.name, { v -> nameTouched = true; onChange { it.copy(name = v) } },
-                capitalize = true, focus = nameFocus,
+            Field("Nome", draft.name, { v -> nameTouched = true; onChange { it.copy(name = Search.limitName(it.name, v)) } },
+                capitalize = true, focus = nameFocus, autoFocus = startsOnName,
                 error = if ((nameTouched || tried) && draft.name.isBlank()) "Falta o nome" else null,
-                modifier = Modifier.onLeave { nameTouched = true })
+                modifier = Modifier.onLeave { if (!startsOnName) nameTouched = true })
             Field("Marca (opcional)", draft.brand ?: "", { v -> onChange { it.copy(brand = v) } }, capitalize = true)
 
             // Peso da embalagem (detetado ou escrito) e número de embalagens iguais.
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
                 Field(
-                    "Peso da embalagem (opcional)", packageText, { t -> packageText = t; setPackage(t, measure) },
+                    "Peso ou volume da embalagem (opcional)", packageText, { t -> packageText = t; setPackage(t, measure) },
                     keyboardType = KeyboardType.Decimal, modifier = Modifier.weight(1f), focus = packageFocus,
                     // Salta a lista de medidas, que não se escreve.
                     onNext = { valueFocus.getValue(Nutrient.KCAL).requestFocus() },
@@ -215,12 +238,15 @@ fun ConfirmScreen(
                 // Mudar a medida mantém o número escrito: "1" com kg passa a ser 1 kg.
                 MeasureDropdown(measure, { m -> measure = m; setPackage(packageText, m) }, Modifier.width(110.dp))
             }
-            if (packageInvalid) Text("Escreve um peso válido ou deixa vazio.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
-            else if (draft.packageDetected) Text("Peso detetado. Confirma se está certo.", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+            if (packageInvalid) Text("Escreve um número válido ou deixa vazio.", style = MaterialTheme.typography.labelSmall, color = Nd.Red)
+            else if (draft.packageDetected) Text((if (draft.packageUnit == "ml") "Volume detetado." else "Peso detetado.") + " Confirma se está certo.", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
             // Vem antes da quantidade, porque muda a pergunta. Só num produto novo: ao editar bastam as duas quantidades.
-            if (draft.editingId == null) Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
-                Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
+            if (draft.editingId == null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Onde fica?", style = MaterialTheme.typography.labelSmall, color = Nd.Label)
+                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Já tenho", draft.stock == Stock.HAVE) { onChange { it.copy(stock = Stock.HAVE) } }
+                    Pill("Por comprar", draft.stock == Stock.TO_BUY) { onChange { it.copy(stock = Stock.TO_BUY) } }
+                }
             }
             if (draft.editingId != null) {
                 // Ao editar, as duas quantidades dizem tudo: com 0 em casa, o produto fica só na lista de compras.
@@ -234,17 +260,28 @@ fun ConfirmScreen(
                 onChange { it.copy(quantity = n) }
             }
 
-            Text("Valores por 100 ${draft.packageUnit}".nb(), style = MaterialTheme.typography.titleMedium, color = Nd.Ink,
+            Text(if (byPortion) "Valores por porção" else "Valores por 100 ${draft.packageUnit}".nb(), style = MaterialTheme.typography.titleMedium, color = Nd.Ink,
                 modifier = Modifier.padding(top = 14.dp).semantics { heading() })
+            if (draft.editingId == null && draft.source == Source.MANUAL) {
+                if (byPortion) {
+                    Text("Escreve os valores de uma porção, como estão no rótulo. A app converte-os para 100 ${draft.packageUnit}.".nb(),
+                        style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                    Field("Tamanho da porção (${draft.packageUnit})", portion, { portion = it }, keyboardType = KeyboardType.Decimal, focus = portionFocus,
+                        error = if (portionAsked && (parseNum(portion) ?: 0.0) <= 0) "Falta o tamanho da porção" else null)
+                }
+                LinkButton(if (byPortion) "Os valores são por 100 ${draft.packageUnit}".nb() else "O rótulo só tem valores por porção",
+                    { byPortion = !byPortion }, contentPadding = PaddingValues(vertical = 8.dp))
+            }
             // Pela ordem do rótulo, com os saturados ao lado da gordura e os açúcares ao lado dos carboidratos.
             (listOf(listOf(Nutrient.KCAL)) + (Nutrient.entries - Nutrient.KCAL).chunked(2)).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     pair.forEach { n ->
-                        val issue = pending[n]
+                        // Os valores de uma porção só se verificam depois de convertidos.
+                        val issue = if (byPortion) null else pending[n]
                         val optional = n !in NutrientValidator.required
                         Column(Modifier.weight(1f)) {
                             Field(
-                                label = n.label + if (optional) " (opc.)" else "",
+                                label = n.label + if (optional) " (opcional)" else "",
                                 value = texts[n] ?: "",
                                 onValueChange = { setValue(n, it) },
                                 suffix = n.unit,
@@ -268,9 +305,10 @@ fun ConfirmScreen(
 
         val missing = missingRequired.size + if (draft.name.isBlank()) 1 else 0
         val label = when {
+            byPortion -> "Converter para 100 ${draft.packageUnit}".nb()
             blocked && pending.isNotEmpty() -> "Guardar (falta confirmar ${pending.size})"
             missing > 0 -> if (missing == 1) "Guardar (falta 1 campo)" else "Guardar (faltam $missing campos)"
-            packageInvalid -> "Guardar (corrige o peso)"
+            packageInvalid -> if (draft.packageUnit == "ml") "Guardar (corrige o volume)" else "Guardar (corrige o peso)"
             draft.editingId != null -> "Guardar alterações"
             draft.stock == Stock.TO_BUY -> "Guardar na lista de compras"
             else -> "Guardar na despensa"

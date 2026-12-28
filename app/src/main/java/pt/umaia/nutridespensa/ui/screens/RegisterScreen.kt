@@ -1,5 +1,6 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.ui.SecondaryButton
 import pt.umaia.nutridespensa.ui.ErrorBox
 import androidx.compose.ui.autofill.ContentType
 import com.google.firebase.FirebaseTooManyRequestsException
@@ -41,7 +42,9 @@ import pt.umaia.nutridespensa.ui.onLeave
 import pt.umaia.nutridespensa.ui.theme.Nd
 
 /** O que correu mal ao criar a conta, e em que campo se mostra. */
-data class RegisterError(val email: String? = null, val password: String? = null, val general: String? = null)
+data class RegisterError(val email: String? = null, val password: String? = null, val general: String? = null,
+    /** Já há uma conta com este e-mail: o ecrã propõe entrar com ele. */
+    val taken: Boolean = false)
 
 /**
  * Cria a conta sem entrar nela. O Firebase inicia sessão sozinho depois de um registo; por isso o registo é feito
@@ -63,7 +66,7 @@ fun createAccount(context: Context, email: String, password: String, onResult: (
                 // É um caso particular do erro a seguir, por isso vem primeiro.
                 is FirebaseAuthWeakPasswordException -> RegisterError(password = "Palavra-passe fraca. Escolhe outra.")
                 is FirebaseAuthInvalidCredentialsException -> RegisterError(email = "E-mail inválido.")
-                is FirebaseAuthUserCollisionException -> RegisterError(email = "Já existe uma conta com este e-mail. Volta atrás e entra.")
+                is FirebaseAuthUserCollisionException -> RegisterError(email = "Já existe uma conta com este e-mail.", taken = true)
                 is FirebaseTooManyRequestsException -> RegisterError(general = "Demasiadas tentativas. Espera uns minutos e tenta outra vez.")
                 else -> RegisterError(general = "Não foi possível criar a conta. Tenta outra vez daqui a pouco.")
             }
@@ -79,6 +82,8 @@ fun RegisterScreen(
     onBack: () -> Unit,
     onCreate: (email: String, password: String, onResult: (RegisterError?) -> Unit) -> Unit,
     onCreated: (email: String) -> Unit,
+    /** Voltar ao login já com este e-mail escrito. */
+    onSignIn: (email: String) -> Unit = {},
 ) {
     var email by rememberSaveable { mutableStateOf(initialEmail) }
     // As palavras-passe não são guardadas no estado do Android de propósito.
@@ -88,20 +93,21 @@ fun RegisterScreen(
     var passwordError by remember { mutableStateOf<String?>(null) }
     var confirmError by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    var taken by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
 
     fun submit() {
         emailError = AccountRules.emailError(email)
         passwordError = AccountRules.passwordError(password)
         confirmError = AccountRules.confirmError(password, confirm)
-        message = null
+        message = null; taken = false
         if (emailError != null || passwordError != null || confirmError != null) return
         if (!online) { message = "É preciso rede para criar conta."; return }
         loading = true
         onCreate(email.trim(), password) { error ->
             loading = false
             if (error == null) onCreated(email.trim())
-            else { emailError = error.email; passwordError = error.password; message = error.general }
+            else { emailError = error.email; passwordError = error.password; taken = error.taken; message = error.general }
         }
     }
 
@@ -113,10 +119,11 @@ fun RegisterScreen(
         ) {
             // Os erros só aparecem ao sair de um campo já preenchido, ou ao carregar em “Criar conta”.
             Field(
-                label = "E-mail", value = email, onValueChange = { email = it; emailError = null },
+                label = "E-mail", value = email, onValueChange = { email = it; emailError = null; taken = false },
                 placeholder = "ana@exemplo.pt", keyboardType = KeyboardType.Email, error = emailError, autofill = ContentType.NewUsername + ContentType.EmailAddress,
-                modifier = Modifier.onLeave { if (email.isNotBlank()) emailError = AccountRules.emailError(email) },
+                modifier = Modifier.onLeave { if (email.isNotBlank()) emailError = AccountRules.emailError(email) ?: emailError.takeIf { taken } },
             )
+            if (taken) SecondaryButton("Entrar com este e-mail", { onSignIn(email.trim()) }, Modifier.fillMaxWidth())
             Field(
                 label = "Palavra-passe (mínimo ${AccountRules.MIN_PASSWORD} caracteres)", value = password,
                 onValueChange = { password = it; passwordError = null; confirmError = null },

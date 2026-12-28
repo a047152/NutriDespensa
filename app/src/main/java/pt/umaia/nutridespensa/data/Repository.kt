@@ -120,6 +120,7 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
                 "packageUnit" to p.packageUnit,
                 "quantity" to p.quantity,
                 "extraToBuy" to p.extraToBuy,
+                "unitsChosen" to p.unitsChosen,
                 "inCart" to p.inCart,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -128,7 +129,8 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
 
     /** Grava só o estado e as quantidades de [p]. */
     fun saveStock(p: Product) {
-        products.document(p.id).update(mapOf("stock" to p.stock.name, "quantity" to p.quantity, "extraToBuy" to p.extraToBuy, "inCart" to p.inCart))
+        products.document(p.id).update(mapOf("stock" to p.stock.name, "quantity" to p.quantity, "extraToBuy" to p.extraToBuy, "inCart" to p.inCart, "unitsChosen" to p.unitsChosen,
+            "packageAmount" to p.packageAmount, "packageUnit" to p.packageUnit))
     }
 
     fun deleteProduct(id: String) {
@@ -152,6 +154,7 @@ class Repository(private val uid: String, private val db: FirebaseFirestore = Fi
             packageAmount = (s.get("packageAmount") as? Number)?.toDouble(),
             packageUnit = s.getString("packageUnit") ?: "g",
             quantity = (s.get("quantity") as? Number)?.toInt()?.coerceAtLeast(1) ?: 1,
+            unitsChosen = s.getBoolean("unitsChosen") ?: false,
             extraToBuy = (s.get("extraToBuy") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
             inCart = s.getBoolean("inCart") ?: false,
             pendingSync = s.metadata.hasPendingWrites(),

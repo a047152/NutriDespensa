@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.ui
 
+import pt.umaia.nutridespensa.domain.Search
+import pt.umaia.nutridespensa.domain.displayName
+import pt.umaia.nutridespensa.ui.screens.dietNameError
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.navigation.NavBackStackEntry
 import androidx.compose.animation.ExitTransition
@@ -225,7 +228,7 @@ private fun AppContent(vm: AppViewModel, session: Session, online: Boolean, pend
     AppFrame {
         // Desliza em vez de aparecer de repente, para não empurrar os botões debaixo do dedo.
         AnimatedVisibility(!online, enter = expandVertically(tween(200, easing = EaseOut)) + fadeIn(tween(200)),
-            exit = shrinkVertically(tween(180, easing = EaseOut)) + fadeOut(tween(120))) { OfflineBanner(pending) }
+            exit = shrinkVertically(tween(180, easing = EaseOut)) + fadeOut(tween(120))) { OfflineBanner(pending, signedIn = session is Session.SignedIn) }
         val deleting by vm.deleting.collectAsStateWithLifecycle()
         val deleted by vm.accountDeleted.collectAsStateWithLifecycle()
         val deleteError by vm.deleteError.collectAsStateWithLifecycle()
@@ -299,6 +302,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
         nav.navigate(Routes.SUGGESTIONS)
     }
     val messages = rememberMessages()
+    LaunchedEffect(entry?.destination?.route) { if (entry?.destination?.route in setOf(Routes.CAPTURE, Routes.CONFIRM)) messages.dropNext() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val webClientId = stringResource(R.string.default_web_client_id)
@@ -325,9 +329,15 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
     // E as sugestões aplicadas que ainda não foram guardadas.
     var leavingSuggestions by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun leaveSuggestions(action: () -> Unit) {
-        if (vm.suggestionSession.value?.hasChanges == true && isOpen(nav, Routes.SUGGESTIONS)) leavingSuggestions = action else action()
+        if (vm.suggestionSession.value?.hasChanges == true && isOpen(nav, Routes.SUGGESTIONS)) leavingSuggestions = action
+        else {
+            // Fora das sugestões, o “Anular” delas mudava uma coisa que já não se vê.
+            if (isOpen(nav, Routes.SUGGESTIONS)) messages.clear()
+            action()
+        }
     }
     var barHeight by remember { mutableStateOf(0.dp) }
+    var listFooter by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
 
     val doc = s.doc!!
@@ -470,7 +480,14 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         }
                     },
                     onSave = {
-                        if (vm.saveDraft() != null) messages.show(MessageText.saved(draft.name, draft.stock, draft.editingId != null))
+                        val d = draft
+                        if (vm.saveDraft() != null) {
+                            val text = MessageText.saved(if (d.source == Source.INSA) Search.displayName(d.name) else d.name, d.stock, d.editingId != null)
+                            // Abre da mesma forma que o anterior: quem está a ler códigos continua a ler códigos.
+                            val mode = if (d.source == Source.OFF) CaptureMode.BARCODE else CaptureMode.LABEL
+                            if (d.editingId != null) messages.show(text)
+                            else messages.showWithNext(text) { nav.navigate(Routes.capture(mode, d.stock)) }
+                        }
                         nav.popBackStack()
                         if (fromCapture) nav.popBackStack()
                     },
@@ -484,7 +501,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     onAdd = { nav.navigate(Routes.capture(CaptureMode.LABEL)) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
                     onQuantity = { p, delta -> vm.changeQuantity(p.id, delta) },
-                    onRanOut = { p -> vm.markRanOut(p); messages.show(MessageText.ranOut(p.name)) },
+                    onRanOut = { p -> vm.markRanOut(p); messages.showRanOut(MessageText.ranOut(p.displayName)) { vm.restoreStock(p) } },
                     onDelete = { p -> vm.deleteProduct(p.id); messages.showDeleted(p) { vm.restoreProduct(it) } },
                 )
             }
@@ -494,7 +511,13 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 else DaysScreen(
                     diets = diets, activeId = activeDiet?.id, catalog = catalog,
                     onOpen = { d -> nav.navigate(Routes.day(d.id)) },
-                    onActivate = { d -> vm.setActiveDiet(d.id); messages.show(MessageText.dietActive(d.name)) },
+                    goalKcal = targets.kcal,
+                    onActivate = { d ->
+                        val before = activeDiet?.id
+                        vm.setActiveDiet(d.id)
+                        if (before == null) messages.show(MessageText.dietActive(d.name))
+                        else messages.showWithUndo(MessageText.dietActive(d.name)) { vm.setActiveDiet(before) }
+                    },
                     onCreate = { name -> vm.createDiet(name)?.let { nav.navigate(Routes.day(it)) } },
                     onDelete = { d ->
                         val wasActive = d.id == activeDiet?.id
@@ -515,21 +538,24 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     diet = diet, targets = targets, catalog = catalog, generic = vm.generic, online = online,
                     onBack = { nav.popBackStack() },
                     onSave = { vm.saveDiet(it) },
+                    nameError = { dietNameError(diets, it, diet.name) },
+                    onDragHint = { messages.hint("Arrasta para mudar a ordem das refeições") },
                     onRemoveItem = { mi, ii ->
                         val item = diet.meals[mi].items[ii]
                         vm.updateItem(diet, mi, ii, null)
-                        messages.showRemoved(item.name) { vm.restoreItem(diet.id, mi, ii, item) }
+                        val meal = diet.meals[mi].name
+                        messages.showRemoved(diet.id, catalog.listName(item), { it.restoreItem(meal, mi, ii, item) }) { vm.editDiet(diet.id, it) }
                     },
                     onAnalyze = { nav.navigate(Routes.analysis(diet.id)) },
                     onRemoveMeal = { mi ->
                         val meal = diet.meals[mi]
                         vm.saveDiet(diet.removeMeal(mi))
-                        messages.showRemoved(meal.name) { vm.restoreMeal(diet.id, mi, meal) }
+                        messages.showRemoved(diet.id, meal.name, { it.restoreMeal(mi, meal) }) { vm.editDiet(diet.id, it) }
                     },
                     onReplaceItem = { mi, ii, new ->
                         val old = diet.meals[mi].items[ii]
                         vm.updateItem(diet, mi, ii, new)
-                        messages.showWithUndo(MessageText.replaced(old.name, new.name)) { vm.undoReplace(diet.id, mi, ii, old, new) }
+                        messages.showWithUndo(MessageText.replaced(catalog.listName(old), catalog.listName(new))) { vm.undoReplace(diet.id, mi, ii, old, new) }
                     },
                     onSubstitutes = { openSuggestions(diet, Routes.DAYS) },
                     openInsa = insaFor == diet.id, onInsaOpened = { insaFor = null },
@@ -584,7 +610,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                 CompareScreen(
                     session = ss, targets = targets, catalog = catalog,
                     onBack = { nav.popBackStack() },
-                    onUndo = vm::undoSuggestions,
+                    onUndo = { messages.showWithUndo(MessageText.CHANGES_UNDONE, vm.undoSuggestions()) },
                     onSave = { saveSuggestions(ss.working) },
                 )
             }
@@ -595,7 +621,7 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                     diets = diets, products = products, manual = manual,
                     onCheck = { p, c -> vm.setInCart(p, c) },
                     onEdit = { p -> vm.startEdit(p); nav.navigate(Routes.confirm(false)) },
-                    onRemove = { p -> messages.showLeftList(MessageText.removedFromList(p.name), vm.removeFromList(p)) },
+                    onRemove = { p -> messages.showLeftList(MessageText.removedFromList(p.displayName), vm.removeFromList(p)) },
                     onFinish = { vm.finishShopping()?.let { f -> messages.showWithUndo(f.message) { vm.undoFinishShopping(f) } } },
                     onAddProduct = { nav.navigate(Routes.capture(CaptureMode.LABEL, Stock.TO_BUY)) },
                     onCheckManual = { m, c -> vm.setShoppingChecked(m.id, c) },
@@ -603,17 +629,22 @@ private fun MainNav(vm: AppViewModel, online: Boolean, s: Session.SignedIn) {
                         vm.deleteShoppingItem(m.id)
                         messages.showLeftList(MessageText.removedFromList(m.name)) { vm.restoreShoppingItem(m) }
                     },
-                    onAddFromPantry = { units -> vm.addFromPantry(units)?.let(messages::show) },
+                    onAddFromPantry = { units ->
+                        val before = products.filter { it.id in units }
+                        vm.addFromPantry(units)?.let { text -> messages.showWithUndo(text) { before.forEach(vm::restoreStock) } }
+                    },
                     generic = vm.genericById,
                     onUnits = { p, n -> vm.setUnitsToBuy(p, n) },
-                    onHaveAtHome = { p -> messages.showLeftList(MessageText.saved(p.name, Stock.HAVE, editing = false), vm.haveAtHome(p)) },
+                    onFooterHeight = { listFooter = with(density) { it.toDp() } },
+                    onWeight = { p, g -> vm.setWeightToBuy(p, g) },
+                    onHaveAtHome = { p -> messages.showLeftList(MessageText.saved(p.displayName, Stock.HAVE, editing = false), vm.haveAtHome(p)) },
                 )
             }
         }
         // Nestes ecrãs há um botão em baixo: a mensagem fica por cima dele, para não o tapar.
-        val raised = entry?.destination?.route in setOf(Routes.PANTRY, Routes.DAYS, Routes.DAY, Routes.SHOPPING,
+        val raised = entry?.destination?.route in setOf(Routes.PANTRY, Routes.DAYS, Routes.DAY,
             Routes.ANALYSIS, Routes.SUGGESTIONS, Routes.COMPARE, Routes.SETTINGS)
-        MessageHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (raised) 76.dp else 0.dp))
+        MessageHost(messages, Modifier.align(Alignment.BottomCenter).padding(bottom = if (entry?.destination?.route == Routes.SHOPPING) listFooter else if (raised) 76.dp else 0.dp))
         }
 
         Column(Modifier.onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {

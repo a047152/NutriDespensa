@@ -71,6 +71,7 @@ fun SignedOutScreens(online: Boolean, accountDeleted: Boolean = false) {
         onBack = { registering = false },
         onCreate = { e, p, onResult -> createAccount(context, e, p, onResult) },
         onCreated = { email = it; created = true; registering = false },
+        onSignIn = { email = it; created = false; registering = false },
     )
     else LoginScreen(online, initialEmail = email, accountCreated = created, accountDeleted = accountDeleted) { email = it; created = false; registering = true }
 }
@@ -120,7 +121,7 @@ fun LoginScreen(online: Boolean, initialEmail: String = "", accountCreated: Bool
             is FirebaseNetworkException -> message = "Sem rede. Liga-te à internet para entrar."
             is FirebaseAuthUserCollisionException -> emailError = "Já existe uma conta com este e-mail. Entra com a palavra-passe."
             is FirebaseAuthInvalidUserException, is FirebaseAuthInvalidCredentialsException ->
-                passwordError = "E-mail ou palavra-passe errados."
+                passwordError = "E-mail ou palavra-passe errados. Se criaste a conta com o Google, toca em “Continuar com Google”."
             is FirebaseTooManyRequestsException -> message = "Demasiadas tentativas. Espera uns minutos e tenta outra vez."
             else -> message = "Não foi possível entrar. Tenta outra vez daqui a pouco."
         }

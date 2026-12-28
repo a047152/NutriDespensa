@@ -1,5 +1,8 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.lazy.items
+import pt.umaia.nutridespensa.ui.fmtGrams
 import pt.umaia.nutridespensa.ui.LinkButton
 import pt.umaia.nutridespensa.domain.NutrientCheck
 import pt.umaia.nutridespensa.ui.uniqueKeys
@@ -12,7 +15,6 @@ import pt.umaia.nutridespensa.ui.nb
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -147,9 +149,9 @@ fun AnalysisScreen(
                     ProgressRow(
                         label = c.nutrient.label + when (c.nutrient) { Nutrient.FIBER -> " (mín.)"; Nutrient.SALT -> " (máx.)"; else -> "" },
                         value = c.value, target = c.target, unit = c.nutrient.unit, status = c.status, statusText = statusText(c),
-                        // Energia: barra neutra e diferença em texto, como no desenho.
-                        barColor = if (c.nutrient == Nutrient.KCAL) Nd.Neutral else null,
-                        statusColor = if (c.nutrient == Nutrient.KCAL) Nd.Ink else null,
+                        // Energia: barra neutra e diferença em texto, como no desenho. A mais, fica laranja como no Início.
+                        barColor = if (c.nutrient == Nutrient.KCAL && c.status != Status.EXCESS) Nd.Neutral else null,
+                        statusColor = if (c.nutrient == Nutrient.KCAL && c.status != Status.EXCESS) Nd.Ink else null,
                         expanded = open,
                     )
                 }
@@ -194,10 +196,10 @@ private fun Expandable(n: Nutrient, expanded: Nutrient?, onExpand: (Nutrient?) -
             exit = shrinkVertically(tween(150, easing = EaseOut)) + fadeOut(tween(100))) {
             val top = Analyzer.contributors(diet, catalog, n)
             InfoBox(Modifier.padding(bottom = 8.dp)) {
-                Text("Quem mais contribui:", style = MaterialTheme.typography.labelMedium, color = Nd.Label)
+                Text("O que mais contribui:", style = MaterialTheme.typography.labelMedium, color = Nd.Label)
                 if (top.isEmpty()) Text("Nenhum alimento.", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                 top.forEach { (item, v) ->
-                    Text("• ${item.name} (${fmt(item.grams, 0)} ${catalog.unit(item)}): ${fmtUnit(v, n.unit)} ${n.unit}".nb(),
+                    Text("• ${catalog.listName(item)} (${fmtGrams(item.grams)} ${catalog.unit(item)}): ${fmtUnit(v, n.unit)} ${n.unit}".nb(),
                         style = MaterialTheme.typography.bodySmall, color = Nd.Text)
                 }
             }
@@ -230,8 +232,9 @@ fun SuggestionsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val alerts = checks.alerts()
-            if (alerts.isNotEmpty()) item(key = "alertas") { Text(alerts.joinToString(" · ") { alertText(it).replace(" ", "\u00A0") }, style = MaterialTheme.typography.bodySmall,
-                color = Nd.Muted, modifier = Modifier.listItem(this)) }
+            if (alerts.isNotEmpty()) item(key = "alertas") { Column(Modifier.listItem(this)) {
+                alerts.forEach { Text(alertText(it).nb(), style = MaterialTheme.typography.bodySmall, color = Nd.Muted) }
+            } }
             if (session.hasChanges) item(key = "mudancas") { Text("${session.changes.size} ${if (session.changes.size == 1) "alteração aplicada (ainda não guardada)" else "alterações aplicadas (ainda não guardadas)"}.",
                 color = Nd.GreenDark, style = MaterialTheme.typography.bodySmall, modifier = Modifier.listItem(this)) }
 
@@ -249,10 +252,14 @@ fun SuggestionsScreen(
                 }
             }
             // Ao aplicar ou ignorar, o cartão desvanece e os outros sobem para o lugar dele.
-            itemsIndexed(suggestions, key = { i, _ -> keys[i] }) { _, s ->
+            // São duas ajudas diferentes: trocar o que não há em casa e chegar às metas.
+            val (absent, forGoals) = suggestions.withIndex().partition { it.value.missingIn != null }
+            listOf("Não tens em casa" to absent, "Para chegares às metas" to forGoals).forEach { (title, group) ->
+              if (group.isNotEmpty()) item(key = "grupo-$title") { SectionLabel(title, Modifier.listItem(this).semantics { heading() }) }
+              items(group, key = { keys[it.index] }) { (_, s) ->
                 InfoBox(Modifier.listItem(this)) {
                     Tag(s.type.label)
-                    s.missingIn?.let { Text("Não tens em casa · $it", style = MaterialTheme.typography.bodySmall, color = Nd.Orange) }
+                    s.missingIn?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.Muted) }
                     Text(s.title.nb(), style = MaterialTheme.typography.titleSmall, color = Nd.Ink, fontWeight = FontWeight.Bold)
                     val (main, rest) = s.effectParts()
                     // Verde e grande só quando corrige uma meta; ao trocar o que acabou é apenas a diferença.
@@ -268,10 +275,11 @@ fun SuggestionsScreen(
                         LinkButton("Ignorar", { onIgnore(s) }, Modifier.weight(1f).heightIn(min = 48.dp))
                     }
                 }
+              }
             }
             // Alimentos em falta para os quais não há (ou já não há) proposta.
             val noOption = session.working.meals.flatMap { m -> m.items.filter { i ->
-                catalog.isMissing(i) && (i.origin to i.refId) !in session.chosen && suggestions.none { it.replacedId == i.refId } }.map { it.name to "Não tens ${it.name} em casa · ${m.name}" } }
+                catalog.isMissing(i) && (i.origin to i.refId) !in session.chosen && suggestions.none { it.replacedId == i.refId } }.map { catalog.listName(it) to "Não tens ${catalog.listName(it)} em casa · ${m.name}" } }
                 .filter { (_, reason) -> suggestions.none { it.reason == reason } }.map { it.first }.distinct()
             if (noOption.isNotEmpty()) item(key = "sem") { Text("Sem mais substitutos parecidos para: ${MessageText.foodNames(noOption)}.".nb(),
                 style = MaterialTheme.typography.bodySmall, color = Nd.Muted, modifier = Modifier.listItem(this)) }
@@ -355,8 +363,8 @@ fun CompareScreen(
                         Text("${fmtUnit(after[n], n.unit)} ${n.unit}".nb(), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
                             color = if (a != null && a.status != Status.OK) Nd.Orange else if (improved == true) Nd.GreenDark else Nd.Ink)
                         // Em palavras, para não depender só da cor.
-                        val state = when (a?.status) { Status.MISSING -> "falta"; Status.EXCESS -> "a mais"; else -> null }
-                        val note = listOfNotNull(state, improved?.let { if (it) "melhor" else "pior" }).joinToString(" · ")
+                        val state = when (a?.status) { Status.MISSING -> "falta"; Status.EXCESS -> "excede"; else -> null }
+                        val note = listOfNotNull(state, improved?.let { if (it) "melhor" else "pior" }).joinToString(" · ").replaceFirstChar { it.uppercase() }
                         if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.labelSmall,
                             color = if (improved == true) Nd.GreenDark else Nd.Orange)
                     }

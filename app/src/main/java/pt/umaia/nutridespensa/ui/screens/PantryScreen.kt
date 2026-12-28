@@ -1,5 +1,11 @@
 package pt.umaia.nutridespensa.ui.screens
 
+import pt.umaia.nutridespensa.domain.displayName
+import pt.umaia.nutridespensa.ui.SecondaryButton
+import pt.umaia.nutridespensa.ui.pressScale
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.heightIn
 import pt.umaia.nutridespensa.ui.DangerButton
 import pt.umaia.nutridespensa.ui.QuantityDialog
@@ -78,10 +84,11 @@ fun productSubtitle(p: Product): String {
 fun toBuyText(p: Product): String =
     productAmountText(p.copy(quantity = p.unitsToBuy)) ?: "1 unidade"
 
-/** "500 g", "3 × 500 g (1,5 kg)", "3 unidades", ou null se não houver nada a dizer. */
-fun productAmountText(p: Product): String? {
+/** "500 g", "3 × 500 g (1,5 kg)", "3 unidades", ou null se não houver nada a dizer. Sem [total], só "3 × 500 g". */
+fun productAmountText(p: Product, total: Boolean = true): String? {
     val one = p.packageAmount?.let { fmtAmount(it, p.packageUnit).nb() }
     return when {
+        one != null && p.quantity > 1 && !total -> "${p.quantity} × $one".nb()
         one != null && p.quantity > 1 -> "${p.quantity} × $one (${fmtAmount(p.packageAmount * p.quantity, p.packageUnit)})".nb()
         one != null -> one
         p.quantity > 1 -> "${p.quantity} unidades"
@@ -99,10 +106,12 @@ fun PantryScreen(
     onDelete: (Product) -> Unit,
     onQuantity: (Product, delta: Int) -> Unit = { _, _ -> },
 ) {
-    var query by remember { mutableStateOf("") }
+    // Guardada: abrir um produto e voltar não obriga a pesquisar outra vez.
+    var query by rememberSaveable { mutableStateOf("") }
     var ranOut by remember { mutableStateOf<Product?>(null) }
     var counting by remember { mutableStateOf<Product?>(null) }
     var deleting by remember { mutableStateOf<Product?>(null) }
+    val list = rememberLazyListState()
     val filtered = products
         .filter { Search.matches(query, it.name, it.brand) }
 
@@ -119,7 +128,7 @@ fun PantryScreen(
             )
             Text((if (query.isBlank()) "" else "${filtered.size} de ") + "${products.size} ${if (products.size == 1) "produto" else "produtos"}", style = MaterialTheme.typography.bodySmall, color = Nd.Muted,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
+            LazyColumn(Modifier.weight(1f), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
                 items(filtered, key = { it.id }) { p ->
                     Column(Modifier.listItem(this)) {
                         Row(
@@ -127,18 +136,20 @@ fun PantryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text((p.name + (p.brand?.let { " · $it" } ?: "")).nb(), style = MaterialTheme.typography.bodyMedium,
+                                Text(p.displayName.nb(), style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold, color = Nd.Ink)
                                 // “12 unidades” repetia o número que está ao lado: só se mostra quando há um peso.
-                                if (p.packageAmount != null) productAmountText(p)?.let {
-                                    Text(it, style = MaterialTheme.typography.bodySmall, color = Nd.GreenDark)
-                                }
+                                // A marca vai nesta linha: ao lado do nome, partia-o em dois.
+                                // Sem o total, para caber numa linha. A cinzento: aqui o peso não se toca.
+                                val amount = if (p.packageAmount != null) productAmountText(p, total = false) else null
+                                val details = listOfNotNull(p.brand?.nb(), amount)
+                                if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                                 // O que falta sincronizar aparece só na faixa “Sem rede”, para a linha não piscar a cada toque.
                                 Text(productSubtitle(p), style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                                 if (p.extraToBuy > 0) Text("Também na lista de compras (${p.extraToBuy})", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
                             }
                             // Com 1 unidade o “−” fica apagado: para dizer que acabou há o carrinho.
-                            RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.name}", enabled = p.quantity > 1) { onQuantity(p, -1) }
+                            RowAction(R.drawable.ic_remove, "Menos uma unidade de ${p.displayName}", enabled = p.quantity > 1) { onQuantity(p, -1) }
                             // Muda logo, sem animação: toca-se muitas vezes seguidas.
                             // Tocar no número deixa escrever a quantidade, em vez de carregar muitas vezes no “+”.
                             Box(Modifier.width(scaledWidth(24)).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
@@ -146,31 +157,35 @@ fun PantryScreen(
                                 Text("${p.quantity}", Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleSmall, color = Nd.Ink,
                                     textAlign = TextAlign.Center, maxLines = 1, softWrap = false)
                             }
-                            RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.name}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
+                            RowAction(R.drawable.ic_add, "Mais uma unidade de ${p.displayName}", enabled = p.quantity < StockRules.MAX) { onQuantity(p, 1) }
                             // Acabou: sai da despensa e vai para a lista de compras.
-                            RowAction(R.drawable.ic_add_to_cart, "${p.name} acabou, adicionar à lista de compras") { ranOut = p }
-                            RowAction(R.drawable.ic_delete, "Apagar ${p.name}", tint = Nd.Muted) { deleting = p }
+                            RowAction(R.drawable.ic_add_to_cart, "${p.displayName} acabou, adicionar à lista de compras") { ranOut = p }
+                            RowAction(R.drawable.ic_delete, "Apagar ${p.displayName}", tint = Nd.Muted) { deleting = p }
                         }
                         Divider()
                     }
                 }
                 if (filtered.isEmpty()) item {
-                    Text("Nada encontrado.", modifier = Modifier.padding(vertical = 16.dp), color = Nd.Muted)
+                    Text("Nada encontrado com “${query.trim()}”.", modifier = Modifier.padding(vertical = 16.dp), color = Nd.Muted)
+                    SecondaryButton("Adicionar produto", onAdd, Modifier.fillMaxWidth())
                 }
             }
         }
+        val addPress = remember { MutableInteractionSource() }
         if (products.isNotEmpty()) ExtendedFloatingActionButton(
-            onClick = onAdd,
+            onClick = onAdd, interactionSource = addPress,
+            // Sempre com o texto, também ao deslizar: pedido de quem usa a app.
+            expanded = true,
             containerColor = Nd.Green, contentColor = Color.White,
             shape = RoundedCornerShape(50),
             // O texto do botão não chega ao leitor de ecrã: o nome vai no ícone.
             icon = { Icon(Icons.Filled.Add, contentDescription = "Adicionar produto") },
             text = { Text("Adicionar", fontWeight = FontWeight.SemiBold) },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).pressScale(addPress),
         )
     }
     counting?.let { p ->
-        QuantityDialog("Quantos tens?", p.name, p.quantity, onDismiss = { counting = null }, max = StockRules.MAX) { n ->
+        QuantityDialog("Quantos tens?", p.displayName, p.quantity, onDismiss = { counting = null }, max = StockRules.MAX) { n ->
             counting = null
             if (n != p.quantity) onQuantity(p, n - p.quantity)
         }
@@ -178,7 +193,7 @@ fun PantryScreen(
     deleting?.let { p ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Apagar “${p.name}”?") },
+            title = { Text("Apagar “${p.displayName}”?") },
             text = {
                 Text("O produto sai da despensa, incluindo os valores nutricionais." +
                     if (p.extraToBuy > 0) " Também sai da lista de compras." else "")
@@ -190,7 +205,7 @@ fun PantryScreen(
     ranOut?.let { p ->
         AlertDialog(
             onDismissRequest = { ranOut = null },
-            title = { Text("“${p.name}” acabou?") },
+            title = { Text("“${p.displayName}” acabou?") },
             text = {
                 Text(if (p.extraToBuy > 0) "Sai da despensa. Na lista de compras ficam ${StockRules.ranOut(p).quantity}: ${p.quantity} da despensa e ${p.extraToBuy} que já lá ${if (p.extraToBuy == 1) "estava" else "estavam"}."
                 else "Sai da despensa e passa para a lista de compras.")
