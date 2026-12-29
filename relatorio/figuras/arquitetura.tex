@@ -1,0 +1,28 @@
+% Arquitetura e percurso dos dados. Traço interrompido = serviço na internet.
+\begin{tikzpicture}[
+  >={Stealth[length=2mm]}, font=\scriptsize,
+  no/.style={draw=azul, rounded corners=1.5pt, align=center, text width=29mm, minimum height=9.5mm, inner sep=2pt},
+  rede/.style={no, dashed}, et/.style={font=\tiny, align=center, inner sep=1.5pt}]
+  \node[no]   (cam)  at (0,0)       {\textbf{Câmara ou galeria}\\CameraX};
+  \node[no]   (ocr)  at (4.25,0)    {\textbf{ML Kit}\\texto e códigos};
+  \node[no]   (par)  at (8.5,0)     {\textbf{LabelParser}\\extrai os valores};
+  \node[no]   (conf) at (12.75,0)   {\textbf{ConfirmScreen}\\assinala e confirma};
+  \node[rede] (off)  at (8.5,1.6)   {\textbf{Open Food Facts}\\valores por código};
+  \node[rede] (auth) at (0,-1.7)    {\textbf{Firebase Auth}\\conta e sessão};
+  \node[rede] (fs)   at (4.25,-1.7) {\textbf{Cloud Firestore}\\dados por utilizador};
+  \node[no]   (repo) at (8.5,-1.7)  {\textbf{Repository}\\e cache local};
+  \node[no]   (vm)   at (12.75,-1.7){\textbf{AppViewModel}\\estado da app};
+  \node[no]   (insa) at (8.5,-3.4)  {\textbf{Tabela INSA}\\JSON na app};
+  \node[no]   (dom)  at (12.75,-3.4){\textbf{domain}\\metas e sugestões};
+  \draw[->] (cam) -- node[et,above]{1} (ocr);
+  \draw[->] (ocr) -- node[et,above]{2} (par);
+  \draw[->] (par) -- node[et,above]{3} (conf);
+  \draw[->] (ocr.north) |- node[et,above,pos=.75]{código} (off.west);
+  \draw[->] (off.east) -| (conf.north);
+  \draw[->] (conf) -- node[et,right]{4} (vm);
+  \draw[<->] (vm) -- node[et,above]{5} (repo);
+  \draw[<->] (repo) -- node[et,above]{6} (fs);
+  \draw[->] (auth) -- node[et,above]{uid} (fs);
+  \draw[<->] (vm) -- node[et,right]{7} (dom);
+  \draw[->] (insa) -- (dom);
+\end{tikzpicture}

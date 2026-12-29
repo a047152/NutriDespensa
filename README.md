@@ -128,18 +128,64 @@ Kotlin, Jetpack Compose (Material 3), CameraX, ML Kit (Text Recognition e Barcod
 5. Publica as regras: `firebase deploy --only firestore:rules`
 6. Corre a app num telemóvel ou emulador.
 
+## Dados de exemplo e demonstração
+
+Os dados são fictícios e põem-se à mão, para mostrar o percurso completo. É preciso internet para criar a conta e procurar o código de barras.
+
+1. **Conta:** cria uma conta de teste com e-mail e palavra-passe. Não uses os teus dados reais.
+2. **Perfil:** sexo feminino, 30 anos, 165 cm, 65 kg, atividade “Moderado”. Escolhe manter o peso e guarda as metas calculadas: 2 120 kcal, 91 g de proteína, 279 g de carboidratos e 71 g de gordura.
+3. **Despensa:** adiciona estes três produtos.
+
+| Como adicionar | O que pôr |
+| --- | --- |
+| “Código de barras” → “Escrever o código de barras” | `5601175101124` (azeite, do Open Food Facts) |
+| “Outras formas” → “Tabela INSA” | Arroz branco (cozido) |
+| “Outras formas” → “Introduzir à mão” | “Iogurte exemplo”, por 100 g: 60 kcal, 1,5 g de gordura, 1 g de saturados, 5 g de carboidratos, 5 g de açúcares, 0 g de fibra, 6,5 g de proteína e 0,1 g de sal |
+
+4. **Rótulo:** fotografa a tabela nutricional de uma embalagem, confirma os valores assinalados e guarda.
+5. **Dieta:** cria uma dieta e junta 150 g de arroz, 125 g de iogurte e 10 g de azeite. Da tabela INSA, junta também um alimento que não esteja na despensa.
+6. **Análise:** toca em “Analisar” para ver o que falta e depois em “Ver sugestões”. Aplica uma sugestão, compara o antes e o depois e guarda.
+7. **Lista de compras:** adiciona um produto da despensa, marca-o como comprado e toca em “Compras feitas”.
+8. **Sem rede:** liga o modo de avião, muda a quantidade de um produto e volta a ligar a rede. A alteração mantém-se e é sincronizada.
+
 ## Testes
 
-Testes das regras (metas, leitura de rótulos, validação, análise e sugestões):
+### Testes unitários
+
+Testam as regras: metas, leitura de rótulos, validação, análise e sugestões. Correm-se no PowerShell, na pasta do projeto.
+
+Todos os testes do domínio:
 
 ```powershell
-.\gradlew :app:testDebugUnitTest
+.\gradlew :app:testDebugUnitTest --tests "pt.umaia.nutridespensa.domain.*"
 ```
+
+Só uma classe:
+
+```powershell
+.\gradlew :app:testDebugUnitTest --tests "pt.umaia.nutridespensa.domain.GoalCalculatorTest"
+```
+
+No fim, abre o relatório para ver o resultado de cada teste:
+
+```powershell
+start app\build\reports\tests\testDebugUnitTest\index.html
+```
+
+### Testes de ecrã
 
 Os testes de ecrã estão em [`app/src/androidTest`](app/src/androidTest/java/pt/umaia/nutridespensa) e precisam de um emulador ou telemóvel de teste. Este comando pode desinstalar a app desse aparelho no fim:
 
 ```powershell
 .\gradlew :app:connectedDebugAndroidTest
+```
+
+## Nota técnica
+
+Os ficheiros LaTeX estão em [`relatorio/`](relatorio/main.tex), com base no [modelo do M2](https://github.com/synaps-xx/tac-m2-modelo-latex). Para compilar no Overleaf, envia um ZIP com o conteúdo da pasta, escolhe `main.tex` e usa pdfLaTeX. No computador, dentro da pasta `relatorio/`:
+
+```powershell
+latexmk -pdf -interaction=nonstopmode -halt-on-error main.tex
 ```
 
 ## Limitações

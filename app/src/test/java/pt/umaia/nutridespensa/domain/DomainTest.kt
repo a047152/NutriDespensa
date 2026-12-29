@@ -146,6 +146,58 @@ class LabelParserTest {
         val r = LabelParser.parseText("Sal 12% 1,5 g")
         assertEquals(1.5, r.values.salt!!, 0.0)
     }
+
+    @Test fun gReadAsNineIsNotADigit() {
+        val r = LabelParser.parseText("Lípidos 6,79\nHidratos de carbono 52 9\nProteínas 7,5 g\nFibra 1,9")
+        assertEquals(6.7, r.values.fat!!, 0.0)
+        assertEquals(52.0, r.values.carbs!!, 0.0)
+        assertEquals(1.9, r.values.fiber!!, 0.0) // aqui o 9 é mesmo um algarismo
+    }
+
+    @Test fun nineStaysWhenTheTableHasNoUnits() {
+        val r = LabelParser.parseText("Lípidos (g) 19\nSal (g) 0,19")
+        assertEquals(19.0, r.values.fat!!, 0.0)
+        assertEquals(0.19, r.values.salt!!, 0.0)
+    }
+
+    @Test fun nineAfterDecimalsIsTheUnit() {
+        val r = LabelParser.parseText("Proteínas 7,5 g\nSal 0,19")
+        assertEquals(0.1, r.values.salt!!, 0.0)
+    }
+
+    @Test fun lostCommasAreRestored() {
+        val r = LabelParser.parseText("Lípidos 02g\nHidratos de carbono 451 g")
+        assertEquals(0.2, r.values.fat!!, 0.0)
+        assertEquals(45.1, r.values.carbs!!, 0.0)
+    }
+
+    @Test fun energyShowsWhichCommaWasLost() {
+        val r = LabelParser.parseText("Energia 37 kcal\nLípidos 0,2 g\nHidratos de carbono 5,4 g\nAçúcares 54 g\nProteínas 34 g")
+        assertEquals(3.4, r.values.protein!!, 0.001)
+        assertEquals(5.4, r.values.sugars!!, 0.001)
+    }
+
+    @Test fun correctValuesWithoutCommaAreKept() {
+        val r = LabelParser.parseText("Energia 630 kcal\nLípidos 52 g\nHidratos de carbono 7,5 g\nFibra 7,5 g\nProteínas 30 g")
+        assertEquals(52.0, r.values.fat!!, 0.0)
+        assertEquals(30.0, r.values.protein!!, 0.0)
+    }
+
+    /** Texto que o ML Kit leu mesmo em 5 fotos de rótulos, com as posições. Um valor que não foi lido fica vazio. */
+    @Test fun realPhotos() {
+        val photos = javaClass.getResource("/rotulos-mlkit.txt")!!.readText().lines().filter { it.isNotBlank() }.groupBy({ it.substringBefore('|') }) {
+            val p = it.substringAfter('|').split('|')
+            val (l, t, r, b, a) = p.takeLast(5)
+            LabelParser.Line(p.dropLast(5).joinToString("|"), l.toInt(), t.toInt(), r.toInt(), b.toInt(), a.toFloat())
+        }
+        fun read(n: Int) = LabelParser.parse(photos.getValue("$n")).values
+        assertEquals("óleo de coco", Nutrients(900.0, 100.0, 95.0, 0.0, 0.0, null, 0.0, null), read(1))
+        assertEquals("manteiga de amendoim", Nutrients(630.0, 52.0, 7.5, 7.4, null, 7.5, 30.0, 0.005), read(2))
+        // A coluna por 100 ml está quase toda ilegível: não pode ir buscar os valores por porção.
+        assertEquals("bebida", Nutrients(fat = 0.2, protein = 34.0), read(3))
+        assertEquals("chocolate", Nutrients(582.0, 39.7, 15.5, 45.1, 40.2, 4.2, 9.0, 0.21), read(4))
+        assertEquals("azeite", Nutrients(kcal = 822.0, fat = 91.0, saturates = 15.0, sugars = 0.0), read(5))
+    }
 }
 
 class NutrientValidatorTest {

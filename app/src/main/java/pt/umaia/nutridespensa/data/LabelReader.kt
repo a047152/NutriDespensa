@@ -30,7 +30,7 @@ object MlKitLabelReader {
         val text = recognizer.process(image).await()
         val lines = text.textBlocks.flatMap { b -> b.lines }.map { l ->
             val r = l.boundingBox
-            LabelParser.Line(l.text, r?.left ?: 0, r?.top ?: 0, r?.right ?: 0, r?.bottom ?: 0)
+            LabelParser.Line(l.text, r?.left ?: 0, r?.top ?: 0, r?.right ?: 0, r?.bottom ?: 0, l.angle)
         }.sortedWith(compareBy({ it.top }, { it.left }))
         val parsed = LabelParser.parse(lines)
         val ms = System.currentTimeMillis() - start

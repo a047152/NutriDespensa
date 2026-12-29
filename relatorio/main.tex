@@ -1,0 +1,100 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[portuguese]{babel}
+\input{preambulo}
+\usepackage{etoolbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{1.1ex plus .3ex}{.5ex}
+\titleformat*{\section}{\large\bfseries}
+% Tabelas em corpo menor, para a nota caber em 3 páginas.
+\AtBeginEnvironment{tabularx}{\small\renewcommand{\arraystretch}{1.08}}
+\hypersetup{pdftitle={TAC M2 - Nota técnica - NutriDespensa}, pdflang={pt-PT}}
+% Campos por preencher: aparecem a vermelho. Não pode sobrar nenhum na versão entregue.
+\newcommand{\preencher}[1]{\textcolor{red}{[#1]}}
+\newcommand{\cod}[1]{{\small\texttt{#1}}}
+
+\begin{document}
+\cabecalho{TAC -- M2 -- Nota técnica}{NutriDespensa}
+  {\preencher{Nome completo} -- \preencher{Número mecanográfico} -- \preencher{Ano letivo}}
+
+\section{Problema e público-alvo}
+A NutriDespensa destina-se a adultos saudáveis em Portugal que querem perder ou manter peso, ou ganhar massa muscular. A tarefa é montar um dia alimentar que cumpra as metas com os produtos que têm em casa ou pensam comprar. Sem uma ferramenta própria, é preciso ler cada rótulo, copiar os valores e fazer as contas. É aí que se perde tempo e se cometem erros, por exemplo ao trocar os valores por porção com os valores por 100\,g. O MVP é gratuito. Num modelo premium futuro, quem decide a compra é a própria pessoa que usa a app.
+
+\section{Proposta de valor}
+\textbf{Esperado:} escrever menos valores à mão e ver logo o efeito de cada alimento nas metas. A medida é o número de valores corrigidos por produto: a introdução manual obriga a escrever até 8 (energia e 7 nutrientes), e com a foto só se corrigem os que falharem.
+\textbf{Observado:} no caso normal da secção~5 foi preciso corrigir 1 de 8 valores. Em uso informal, as fotos focadas foram lidas na totalidade ou quase e os códigos de barras foram quase sempre reconhecidos de imediato. Não medi uma amostra nem o tempo poupado, por isso não concluo que a app seja mais rápida.
+
+\section{Soluções existentes}
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+Solução & O que faz & Diferença da NutriDespensa \\
+\midrule
+fatsecret \cite{fatsecret} & Diário alimentar com metas de calorias e macronutrientes e leitor de códigos de barras gratuito. & Parte da despensa e simula a dieta antes de a comer, com sugestões de troca. \\
+MyFitnessPal \cite{mfp} & Diário alimentar. O leitor de códigos de barras exige a subscrição Premium. & Lê códigos de barras e rótulos sem subscrição. \\
+KitchenPal \cite{kitchenpal} & Despensa, lista de compras, plano de refeições e comparação nutricional de produtos. & Compara o total do dia com metas pessoais e usa a tabela portuguesa do INSA \cite{insa}. \\
+\bottomrule
+\end{tabularx}
+
+A leitura de rótulos, a despensa e os diários já existem. O contributo está em juntá-los num só percurso, da foto à lista de compras.
+
+\section{Arquitetura e decisão técnica}
+\begin{figure}[!ht]
+  \centering
+  \input{figuras/arquitetura}
+  \caption{Arquitetura implementada. A tracejado, os serviços na internet.}
+\end{figure}
+
+\textbf{Percurso de um rótulo.} (1)~A foto entra no ML Kit, (2)~que devolve linhas de texto com posição. (3)~O \cod{LabelParser} associa cada nutriente ao seu valor. O \cod{NutrientValidator} assinala o que falta ou é suspeito e a pessoa confirma. (4)~O \cod{AppViewModel} recebe o produto, (5)~o \cod{Repository} grava-o e (6)~o Firestore guarda-o na cache e sincroniza-o quando há rede \cite{offline}. (7)~As regras em \cod{domain/} calculam as metas, com a equação de Mifflin-St Jeor \cite{mifflin}, a análise e as sugestões. As \cod{firestore.rules} limitam cada pessoa aos seus dados.
+
+\textbf{Decisão: como obter os valores de um produto embalado.} Comparei a leitura do rótulo no telemóvel, com o ML Kit, com a consulta do código de barras no Open Food Facts \cite{off}.
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+Critério & Ler o rótulo com o ML Kit (escolhido) & Consultar o código de barras \\
+\midrule
+Sem rede & Funciona: o modelo vai dentro da app \cite{mlkit}. & Não funciona: os valores estão num serviço na internet. \\
+Cobertura & Qualquer embalagem com tabela nutricional legível. & Só produtos que alguém já registou na base de dados. \\
+Origem dos valores & A embalagem que a pessoa tem na mão. & Dados introduzidos por voluntários, que podem ter erros. \\
+Esforço e falhas & Exige uma foto focada \cite{mlkit}. Podem falhar campos. & Basta apontar a câmara. \\
+\bottomrule
+\end{tabularx}
+
+Escolhi a leitura do rótulo como base porque a app se usa no supermercado, onde a rede pode falhar, e porque não depende de o produto já estar registado. O preço é ter de interpretar a tabela com regras próprias (\cod{domain/LabelParser.kt}), por isso a confirmação é obrigatória. O código de barras ficou como atalho: se não houver rede ou o produto não existir, a app passa para a leitura do rótulo (\cod{lookupBarcode}, em \cod{CaptureScreen.kt}).
+
+\section{Testes e evidências}
+Testes manuais feitos a 29/12/2026, num \preencher{modelo do telemóvel, versão do Android}, com uma conta fictícia e produtos reais. As capturas estão em \cod{relatorio/evidencias}.
+
+\smallskip
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{21mm}>{\hsize=.8\hsize}Y>{\hsize=1.2\hsize}Yp{27mm}@{}}
+\toprule
+Caso & Esperado & Observado & Evidência \\
+\midrule
+Normal: rótulo nítido & Valores extraídos. Depois de confirmados, o produto aparece na despensa. & Leu 7 de 8 valores certos. A fibra saiu 39 em vez de 3,9. A app avisou que a soma passava de 100 g, mas marcou os carboidratos. Corrigida a fibra, o aviso saiu e o produto ficou na despensa. & \cod{normal.png} \\
+Falha: foto desfocada & Campos em falta assinalados. Não guarda sem confirmação e permite repetir a foto. & Não leu nenhum valor. Os 7 obrigatórios ficaram vazios, com ``Não lido'', e o botão indicava ``falta confirmar 7''. ``Repetir foto'' foi usado no teste seguinte. & \cod{falha.png} \\
+Recuperação: sem rede & O produto fica guardado e é enviado quando a rede volta, sem se perder nem duplicar. & Em modo de avião, a primeira foto não leu a gordura e a segunda leu os 8 valores. O produto ficou guardado, com ``1 alteração por sincronizar''. Com a rede de volta, sincronizou e apareceu no Firestore: 12 produtos na app e 12 documentos. & \cod{sem-rede.png}\newline\cod{sem-rede-2.png} \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Testes automáticos.} Os 100 testes unitários de \cod{DomainTest.kt} passaram a 29/12/2026. Por exemplo, os de \cod{LabelParserTest} leem um rótulo completo e confirmam que um valor não lido fica vazio, sem ser inventado. Os de \cod{NutrientValidatorTest} detetam valores impossíveis ou incoerentes. Usam texto de rótulos, não fotografias.
+
+\textbf{Por demonstrar.} Não medi a precisão com um conjunto de rótulos nem testei com outros utilizadores. O leitor pode falhar com reflexos, pouca luz ou embalagens curvas. A tabela do INSA incluída tem só 46 alimentos.
+
+\section{Contributo próprio e uso de IA}
+\textbf{Reutilizado:} Jetpack Compose, CameraX, ML Kit, Firebase, os dados do Open Food Facts e da tabela do INSA e o modelo LaTeX da UC. \textbf{Desenvolvido neste projeto:} as regras de leitura e validação de rótulos, o cálculo das metas, a análise, o motor de sugestões, os ecrãs e as regras de segurança.
+
+\textbf{IA.} Usei o Claude Code, da Anthropic, que escreveu parte do código e dos testes e ajudou a redigir esta nota. Defini o problema, os requisitos e o comportamento da app, experimentei-a e mandei corrigir ou retirar o que não servia.
+
+\textbf{Corrigida:} a primeira tabela de alimentos gerada tinha valores aproximados. Troquei-os pelos oficiais do INSA. No \cod{alimentos\_genericos.json}, cada alimento tem o \cod{codigoInsa}, que permite conferi-lo na fonte (commit \cod{15be45b}).
+
+\textbf{Reprodução.} O código está em \url{https://github.com/a047152/NutriDespensa}, no commit indicado no Moodle. O \cod{README.md} explica como instalar, carregar dados de exemplo e repetir a demonstração. Os testes correm com \cod{gradlew :app:testDebugUnitTest} e estão em \cod{app/src/test} e \cod{app/src/androidTest}.
+
+{\footnotesize\setlength{\parskip}{0pt}
+\let\oldbib\thebibliography
+\renewcommand{\thebibliography}[1]{\oldbib{#1}\setlength{\itemsep}{1pt}}
+Páginas consultadas a 28/12/2026.
+\bibliographystyle{plain}
+\bibliography{referencias}
+}
+\end{document}

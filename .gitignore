@@ -13,4 +13,7 @@
 .externalNativeBuild
 .cxx
 local.properties
-/CLAUDE.md
+/.idea/
+/.kotlin/
+/relatorio.zip
+/apresentacao/
