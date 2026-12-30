@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/da2268c6-4994-481a-8c40-449dcb0deba1
 
 Carrega no play para ver o vídeo aqui (5 min 34 s, com voz e legendas). A conta e o perfil são de teste.
 
-Se o vídeo não aparecer, ou se estiveres a ler este ficheiro fora do GitHub, carrega na imagem para abrir o ficheiro [`docs/percurso.mp4`](docs/percurso.mp4), com melhor qualidade:
+Se o vídeo não aparecer, ou se estiveres a ler este ficheiro fora do GitHub, abre o ficheiro [`docs/percurso.mp4`](docs/percurso.mp4), com melhor qualidade:
 
 
 | Minuto | O que mostra |
@@ -82,7 +82,7 @@ flowchart TD
 | [`app/src/test/`](app/src/test/java/pt/umaia/nutridespensa/domain) | 100 testes unitários das regras, em 15 ficheiros |
 | [`app/src/androidTest/`](app/src/androidTest/java/pt/umaia/nutridespensa) | Testes de ecrã |
 | [`scripts/`](scripts) | Script que repõe os dados da conta de demonstração |
-| [`docs/`](docs) | Vídeo do percurso e a sua capa |
+| [`docs/`](docs) | Vídeo do percurso |
 | [`relatorio/`](relatorio) | Nota técnica em LaTeX e capturas dos testes manuais |
 | [`firestore.rules`](firestore.rules) | Regras de quem pode ler e escrever os dados |
 
