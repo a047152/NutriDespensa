@@ -14,6 +14,24 @@ Projeto académico de Computação Móvel, para adultos saudáveis em Portugal. 
 6. **Sugestões:** propõe adicionar, remover ou substituir alimentos e mostra o antes e o depois.
 7. **Lista de compras:** junta o que falta comprar e passa para a despensa o que já foi comprado.
 
+## Vídeo do percurso
+
+[![Vídeo do percurso da app: metas, rótulo, dieta, análise e sugestões](docs/percurso-capa.png)](docs/percurso.mp4)
+
+Carrega na imagem para abrir o [vídeo](docs/percurso.mp4) (5 min 34 s). Se o GitHub não o mostrar, descarrega o ficheiro. A conta e o perfil são de teste.
+
+| Minuto | O que mostra |
+| --- | --- |
+| 0:09 | Perfil e metas |
+| 0:39 | Despensa e formas de adicionar um produto |
+| 1:18 | Ler um rótulo, confirmar os valores e guardar |
+| 1:42 | Ler um código de barras e guardar o produto na lista de compras |
+| 2:15 | Criar uma dieta com produtos da despensa, por comprar e da tabela INSA |
+| 3:15 | Marcar as compras feitas, que passam para a despensa |
+| 3:33 | Análise da dieta e sugestões |
+| 4:12 | Usar a app sem rede e sincronizar depois |
+| 4:42 | Terminar a sessão, criar uma conta e entrar |
+
 ## Arquitetura
 
 ```mermaid
@@ -130,23 +148,32 @@ Kotlin, Jetpack Compose (Material 3), CameraX, ML Kit (Text Recognition e Barcod
 
 ## Dados de exemplo e demonstração
 
-Os dados são fictícios e põem-se à mão, para mostrar o percurso completo. É preciso internet para criar a conta e procurar o código de barras.
+Estes passos repetem o que se vê no [vídeo](docs/percurso.mp4). Os dados são de teste e põem-se à mão. É preciso internet para criar a conta e procurar o código de barras. No vídeo, a conta já tinha outros produtos e a criação de uma conta nova aparece no fim (4:42).
 
-1. **Conta:** cria uma conta de teste com e-mail e palavra-passe. Não uses os teus dados reais.
-2. **Perfil:** sexo feminino, 30 anos, 165 cm, 65 kg, atividade “Moderado”. Escolhe manter o peso e guarda as metas calculadas: 2 120 kcal, 91 g de proteína, 279 g de carboidratos e 71 g de gordura.
-3. **Despensa:** adiciona estes três produtos.
+1. **Conta:** toca em “Criar conta”, usa um e-mail e uma palavra-passe de teste e depois entra. Não uses os teus dados reais.
+2. **Perfil e metas (0:09):** 60 anos, sexo masculino, 180 cm, 70 kg, atividade “Sedentário”. Escolhe “Ganhar músculo”. As metas calculadas são 2 020 kcal, 126 g de proteína, 228 g de carboidratos e 67 g de gordura.
+3. **Dados de exemplo:** em “Despensa” → “Adicionar” → “Outras formas” → “Introduzir à mão”, cria os dois primeiros produtos da tabela, com “Já tenho”.
 
-| Como adicionar | O que pôr |
-| --- | --- |
-| “Código de barras” → “Escrever o código de barras” | `5601175101124` (azeite, do Open Food Facts) |
-| “Outras formas” → “Tabela INSA” | Arroz branco (cozido) |
-| “Outras formas” → “Introduzir à mão” | “Iogurte exemplo”, por 100 g: 60 kcal, 1,5 g de gordura, 1 g de saturados, 5 g de carboidratos, 5 g de açúcares, 0 g de fibra, 6,5 g de proteína e 0,1 g de sal |
+| Valores por 100 g | Clara de ovo | Arroz Agulha Integral | Cereal |
+| --- | --- | --- | --- |
+| Energia | 46 kcal | 357 kcal | 365 kcal |
+| Gordura | 0,5 g | 2,6 g | 1 g |
+| Saturados | 0,1 g | 0,8 g | 0,6 g |
+| Carboidratos | 0,7 g | 74 g | 80 g |
+| Açúcares | 0,4 g | 0,5 g | 0,8 g |
+| Fibra | 0 g | 2,8 g | 6 g |
+| Proteína | 11 g | 7,7 g | 6 g |
+| Sal | 0,45 g | 0 g | 1,4 g |
 
-4. **Rótulo:** fotografa a tabela nutricional de uma embalagem, confirma os valores assinalados e guarda.
-5. **Dieta:** cria uma dieta e junta 150 g de arroz, 125 g de iogurte e 10 g de azeite. Da tabela INSA, junta também um alimento que não esteja na despensa.
-6. **Análise:** toca em “Analisar” para ver o que falta e depois em “Ver sugestões”. Aplica uma sugestão, compara o antes e o depois e guarda.
-7. **Lista de compras:** adiciona um produto da despensa, marca-o como comprado e toca em “Compras feitas”.
-8. **Sem rede:** liga o modo de avião, muda a quantidade de um produto e volta a ligar a rede. A alteração mantém-se e é sincronizada.
+4. **Rótulo (1:18):** fotografa a tabela nutricional de uma embalagem, compara os valores com o rótulo, escreve o nome e guarda na despensa. No vídeo é um queijo.
+5. **Código de barras (1:42):** lê o código de uma embalagem de cereais, muda o nome para “Cereal”, escolhe “Por comprar” e guarda na lista de compras. Se não tiveres a mesma embalagem, usa “Introduzir à mão” com os valores da tabela.
+6. **Dieta (2:15):** cria uma dieta com estes alimentos. O total é 1 138 kcal.
+   - Pequeno-almoço: 150 g de Clara de ovo (separador “Despensa”) e 100 g de Cereal (separador “Por comprar”).
+   - Almoço: 100 g de Arroz Agulha Integral (separador “Despensa”).
+   - Jantar: 150 g de “Frango, peito sem pele (cozido)” e 100 g de “Arroz branco (cozido)” (separador “Tabela INSA”).
+7. **Lista de compras (3:15):** marca tudo menos o frango e toca em “Compras feitas”. Os produtos marcados passam para a despensa.
+8. **Análise e sugestões (3:33):** na dieta, toca em “Analisar”. Faltam 882 kcal, 42 g de proteína, 45 g de carboidratos, 61 g de gordura e 15 g de fibra. Toca em “Ver sugestões”. As sugestões dependem do que está na despensa, por isso podem ser diferentes das do vídeo.
+9. **Sem rede (4:12):** liga o modo de avião, marca o frango na lista e toca em “Compras feitas”. A app indica uma alteração por sincronizar. Desliga o modo de avião e confirma em “Definições” que sincronizou.
 
 ## Testes
 
@@ -203,6 +230,6 @@ latexmk -pdf -interaction=nonstopmode -halt-on-error main.tex
 
 ## Fontes dos dados
 
-- **Alimentos genéricos:** Tabela da Composição de Alimentos. Instituto Nacional de Saúde Doutor Ricardo Jorge, I. P. - INSA. v 7.1 - 2026 ([portfir.insa.min-saude.pt](https://portfir.insa.min-saude.pt)).
+- **Alimentos genéricos:** Tabela da Composição de Alimentos. Instituto Nacional de Saúde Doutor Ricardo Jorge, I. P. - INSA. v 7.1 - 2026 ([portfir.insa.min-saude.pt](https://portfir.insa.min-saude.pt)). Se o site não abrir, há uma [cópia do Excel no Web Archive](https://web.archive.org/web/20260617174832/https://portfir.insa.min-saude.pt/wp-content/uploads/2025/11/insa_tca.xlsx).
 - **Códigos de barras:** [Open Food Facts](https://world.openfoodfacts.org), sob a licença Open Database License (ODbL).
 - **Rótulos:** valores lidos e confirmados por cada pessoa.
