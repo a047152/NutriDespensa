@@ -16,9 +16,12 @@ Projeto académico de Computação Móvel, para adultos saudáveis em Portugal. 
 
 ## Vídeo do percurso
 
-[![Vídeo do percurso da app: metas, rótulo, dieta, análise e sugestões](docs/percurso-capa.png)](docs/percurso.mp4)
+https://github.com/user-attachments/assets/da2268c6-4994-481a-8c40-449dcb0deba1
 
-Carrega na imagem para abrir o [vídeo](docs/percurso.mp4) (5 min 34 s). Se o GitHub não o mostrar, descarrega o ficheiro. A conta e o perfil são de teste.
+Carrega no play para ver o vídeo aqui (5 min 34 s, com voz e legendas). A conta e o perfil são de teste.
+
+Se o vídeo não aparecer, ou se estiveres a ler este ficheiro fora do GitHub, carrega na imagem para abrir o ficheiro [`docs/percurso.mp4`](docs/percurso.mp4), com melhor qualidade:
+
 
 | Minuto | O que mostra |
 | --- | --- |
@@ -70,11 +73,18 @@ flowchart TD
     CACHE <-- "sincroniza quando há rede" --> FS
 ```
 
-| Pasta | O que tem |
+| Pasta ou ficheiro | O que tem |
 | --- | --- |
 | [`ui/`](app/src/main/java/pt/umaia/nutridespensa/ui) | Navegação, estado da app, componentes comuns e ecrãs |
 | [`domain/`](app/src/main/java/pt/umaia/nutridespensa/domain) | Regras e contas, sem ecrãs, para se poderem testar à parte |
 | [`data/`](app/src/main/java/pt/umaia/nutridespensa/data) | Modelos, Firestore, ML Kit, tabela INSA e Open Food Facts |
+| [`assets/`](app/src/main/assets) | Tabela INSA, com 46 alimentos |
+| [`app/src/test/`](app/src/test/java/pt/umaia/nutridespensa/domain) | 100 testes unitários das regras, em 15 ficheiros |
+| [`app/src/androidTest/`](app/src/androidTest/java/pt/umaia/nutridespensa) | Testes de ecrã |
+| [`scripts/`](scripts) | Script que repõe os dados da conta de demonstração |
+| [`docs/`](docs) | Vídeo do percurso e a sua capa |
+| [`relatorio/`](relatorio) | Nota técnica em LaTeX e capturas dos testes manuais |
+| [`firestore.rules`](firestore.rules) | Regras de quem pode ler e escrever os dados |
 
 ### Dados no Firestore
 
@@ -120,7 +130,7 @@ A pessoa confirma ou corrige estes campos antes de guardar. Se a leitura falhar,
 
 ### Sugestões
 
-São feitas por regras, no telemóvel, **sem inteligência artificial**:
+São feitas por regras, no telemóvel:
 
 1. **Alimento que não há em casa:** troca-o pelo mais parecido nos nutrientes, primeiro da despensa e depois da tabela INSA.
 2. **Nutriente em falta:** escolhe um alimento rico nesse nutriente, numa quantidade que não passa de uma porção normal.
@@ -139,20 +149,82 @@ Kotlin, Jetpack Compose (Material 3), CameraX, ML Kit (Text Recognition e Barcod
 
 ## Instalar e correr
 
-1. Abre a pasta do projeto no Android Studio, com JDK 21.
-2. Cria um projeto no Firebase com uma app Android de nome `pt.umaia.nutridespensa` e a chave SHA-1 do teu computador.
-3. No Firebase, ativa o Firestore e os inícios de sessão por e-mail e por Google.
-4. Descarrega o `google-services.json` e põe-no na pasta `app/`. Este ficheiro não está no repositório.
-5. Publica as regras: `firebase deploy --only firestore:rules`
-6. Corre a app num telemóvel ou emulador.
+**Só experimentar a app:**
 
-## Dados de exemplo e demonstração
+1. No telemóvel, com Android 8.0 ou superior, descarrega o `NutriDespensa.apk` em [Releases](https://github.com/a047152/NutriDespensa/releases/latest).
+2. Abre o ficheiro e autoriza a instalação, se o telemóvel pedir.
+3. Entra com a conta de demonstração(email: `demo@nutridespensa.test` e password: `123456`) ou cria uma conta.
 
+Para **instalar tudo, com um Firebase teu**, é preciso:
+
+- o Android Studio com o Android SDK 37 e o JDK 21;
+- o Node.js, para publicar as regras do Firestore;
+- uma conta Google, para o Firebase (o plano gratuito chega);
+- um telemóvel ou emulador com Android 8.0 ou superior.
+
+
+
+### 1. Criar o projeto no Firebase
+
+1. Na [consola do Firebase](https://console.firebase.google.com), cria um projeto.
+2. Em **Authentication**, ativa os métodos **E-mail/palavra-passe** e **Google**.
+3. Em **Firestore Database**, cria a base de dados em modo de produção, numa região da Europa (por exemplo `eur3`).
+4. No terminal, dentro da pasta do projeto, publica as [regras de segurança](firestore.rules). O comando `firebase projects:list` mostra o ID do projeto:
+
+   ```powershell
+   npm install -g firebase-tools
+   ```
+
+   ```powershell
+   firebase login
+   ```
+
+   ```powershell
+   firebase deploy --only firestore:rules --project ID-DO-PROJETO
+   ```
+
+### 2. Ligar a app ao Firebase
+
+1. Use o código do .zip da entrega, basta extraí-lo.
+2. Abre a pasta do projeto no Android Studio.
+3. No terminal, dentro da pasta do projeto, vê a chave SHA-1 do teu computador. É precisa para entrar com o Google:
+
+   ```powershell
+   .\gradlew :app:signingReport
+   ```
+
+4. Na consola do Firebase, adiciona uma app Android com o nome de pacote `pt.umaia.nutridespensa` e o SHA-1 da variante `debug`.
+5. Descarrega o `google-services.json` e põe-no na pasta `app/`. Este ficheiro não está no repositório e a app não compila sem ele.
+
+Se aparecer o erro `default_web_client_id`, o ficheiro foi descarregado antes de ativar o Google ou de juntar o SHA-1. Descarrega-o outra vez e substitui o antigo.
+
+### 3. Correr a app
+
+1. No Android Studio, faz **Sync Project with Gradle Files**.
+2. Escolhe o telemóvel ou o emulador e carrega em **Run**.
+3. Na app, toca em “Criar conta”. A despensa começa vazia: a secção seguinte explica como pôr dados de exemplo.
+
+## Dados de exemplo
+
+Há uma conta de demonstração já com produtos na despensa, na lista de compras e em dietas. Os dados de acesso estão na entrega do Moodle. Esta conta só existe no Firebase do autor, a que o APK já vem ligado.
+
+Para repor os dados dessa conta, com o Python 3.9 ou mais recente e o `google-services.json` na pasta `app/`.
+
+O [script](scripts/conta_demo.py) pede a palavra-passe da conta demo: `123456`, apaga os produtos, as dietas e a lista de compras que lá estiverem e volta a pôr os de [`conta_demo.json`](scripts/conta_demo.json). Só mexe nessa conta.
+
+Num Firebase teu, cria primeiro na app uma conta com o e-mail(`demo@nutridespensa.test`) que está em `conta_demo.json`e uma palavra-passe à tua escolha. Depois corre o script:
+
+```powershell
+python scripts/conta_demo.py
+```
+Escreve a palavra-passe que definiste e carrega em Enter. Quando o script pedir confirmação, escreve `sim` e carrega outra vez em Enter.
+
+##  Demonstração
 Estes passos repetem o que se vê no [vídeo](docs/percurso.mp4). Os dados são de teste e põem-se à mão. É preciso internet para criar a conta e procurar o código de barras. No vídeo, a conta já tinha outros produtos e a criação de uma conta nova aparece no fim (4:42).
 
 1. **Conta:** toca em “Criar conta”, usa um e-mail e uma palavra-passe de teste e depois entra. Não uses os teus dados reais.
 2. **Perfil e metas (0:09):** 60 anos, sexo masculino, 180 cm, 70 kg, atividade “Sedentário”. Escolhe “Ganhar músculo”. As metas calculadas são 2 020 kcal, 126 g de proteína, 228 g de carboidratos e 67 g de gordura.
-3. **Dados de exemplo:** em “Despensa” → “Adicionar” → “Outras formas” → “Introduzir à mão”, cria os dois primeiros produtos da tabela, com “Já tenho”.
+3. **Dados de exemplo:** em “Despensa” ou "Lista" → “Adicionar” → “Outras formas” → “Introduzir à mão”, cria os dois primeiros produtos da tabela, com “Já tenho” ou "Por comprar".
 
 | Valores por 100 g | Clara de ovo | Arroz Agulha Integral | Cereal |
 | --- | --- | --- | --- |
@@ -166,7 +238,7 @@ Estes passos repetem o que se vê no [vídeo](docs/percurso.mp4). Os dados são 
 | Sal | 0,45 g | 0 g | 1,4 g |
 
 4. **Rótulo (1:18):** fotografa a tabela nutricional de uma embalagem, compara os valores com o rótulo, escreve o nome e guarda na despensa. No vídeo é um queijo.
-5. **Código de barras (1:42):** lê o código de uma embalagem de cereais, muda o nome para “Cereal”, escolhe “Por comprar” e guarda na lista de compras. Se não tiveres a mesma embalagem, usa “Introduzir à mão” com os valores da tabela.
+5. **Código de barras (1:42):** lê o código de uma embalagem de cereais, muda o nome para “Cereal”, escolhe “Por comprar” e guarda na lista de compras.
 6. **Dieta (2:15):** cria uma dieta com estes alimentos. O total é 1 138 kcal.
    - Pequeno-almoço: 150 g de Clara de ovo (separador “Despensa”) e 100 g de Cereal (separador “Por comprar”).
    - Almoço: 100 g de Arroz Agulha Integral (separador “Despensa”).
@@ -179,18 +251,17 @@ Estes passos repetem o que se vê no [vídeo](docs/percurso.mp4). Os dados são 
 
 ### Testes unitários
 
-Testam as regras: metas, leitura de rótulos, validação, análise e sugestões. Correm-se no PowerShell, na pasta do projeto.
-
-Todos os testes do domínio:
+Testam as regras: metas, leitura de rótulos, validação, análise e sugestões. Correm-se no PowerShell, na pasta do projeto:
 
 ```powershell
-.\gradlew :app:testDebugUnitTest --tests "pt.umaia.nutridespensa.domain.*"
+.\gradlew :app:testDebugUnitTest
 ```
+Se aparecer BUILD SUCCESSFUL, os 100 testes passaram. Não precisas do emulador nem do telemóvel.
 
-Só uma classe:
+Se nada mudou desde a última vez, o Gradle não os repete e diz UP-TO-DATE. Para os obrigar a correr outra vez:
 
 ```powershell
-.\gradlew :app:testDebugUnitTest --tests "pt.umaia.nutridespensa.domain.GoalCalculatorTest"
+.\gradlew :app:testDebugUnitTest --rerun
 ```
 
 No fim, abre o relatório para ver o resultado de cada teste:

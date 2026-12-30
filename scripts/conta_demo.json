@@ -1,0 +1,59 @@
+{
+  "conta": "demo@nutridespensa.test",
+  "utilizador": {
+    "profile": {"age": 20, "sex": "MALE", "heightCm": 160.0, "weightKg": 89.0, "activity": "SEDENTARY"},
+    "goal": "MAINTAIN",
+    "targets": {"kcal": 2150.0, "protein": 125.0, "carbs": 251.0, "fat": 72.0, "fiber": 25.0, "salt": 5.0}
+  },
+  "produtos": [
+    {"codigo": "5411188115496", "nome": "Bebida de soja sem açúcar", "marca": "Alpro", "embalagem": 1000, "medida": "ml", "quantidade": 3, "por100": {"kcal": 33, "fat": 1.9, "saturates": 0.3, "carbs": 0, "sugars": 0, "fiber": 0.6, "protein": 3.3, "salt": 0.09}},
+    {"codigo": "3046920028004", "nome": "Chocolate negro", "marca": "Lindt", "embalagem": 100, "por100": {"kcal": 566, "fat": 41, "saturates": 24, "carbs": 35, "sugars": 30, "fiber": 12.2, "protein": 9.5, "salt": 0.02}},
+    {"codigo": "5000157024671", "nome": "Feijão em molho de tomate", "marca": "Heinz", "embalagem": 415, "quantidade": 3, "por100": {"kcal": 81, "fat": 0.4, "saturates": 0.2, "carbs": 15.5, "sugars": 10.3, "fiber": 3.9, "protein": 4.8, "salt": 0.6}},
+    {"codigo": "4008713713411", "nome": "Flocos de aveia", "marca": "Brüggen", "embalagem": 800, "por100": {"kcal": 375, "fat": 7, "saturates": 1.3, "carbs": 59, "sugars": 0.7, "fiber": 10, "protein": 14, "salt": 0.02}},
+    {"codigo": "8076802085981", "nome": "Massa fusilli", "marca": "Barilla", "embalagem": 500, "quantidade": 2, "por100": {"kcal": 359, "fat": 2, "saturates": 0.5, "carbs": 71, "sugars": 3.5, "fiber": 3, "protein": 13, "salt": 0.01}},
+    {"codigo": "20005733", "nome": "Nozes", "marca": "Alesto", "embalagem": 200, "por100": {"kcal": 712, "fat": 69.1, "saturates": 6.8, "carbs": 3.7, "sugars": 3, "fiber": 6.8, "protein": 15.5, "salt": 0.02}},
+    {"codigo": "20002183", "nome": "Queijo cottage", "marca": "Milbona", "embalagem": 200, "quantidade": 2, "por100": {"kcal": 98, "fat": 4.5, "saturates": 3, "carbs": 2.8, "sugars": 2.8, "fiber": 0, "protein": 11.5, "salt": 0.53}},
+    {"codigo": "5411188129318", "nome": "Skyr de soja natural", "marca": "Alpro", "embalagem": 400, "quantidade": 2, "por100": {"kcal": 65, "fat": 3.3, "saturates": 0.6, "carbs": 3.5, "sugars": 2.2, "fiber": 1.3, "protein": 5.6, "salt": 0.33}},
+    {"codigo": "4056489983507", "nome": "Tortilhas proteicas", "marca": "Lidl", "embalagem": 320, "por100": {"kcal": 293, "fat": 7, "saturates": 1.4, "carbs": 37, "sugars": 1.5, "fiber": 6, "protein": 18, "salt": 1.08}},
+    {"insa": "azeite"},
+    {"insa": "banana"},
+    {"insa": "frango_peito_cozido"},
+    {"insa": "ovo_cozido"},
+    {"codigo": "20724696", "nome": "Amêndoas", "marca": "Alesto", "embalagem": 200, "por100": {"kcal": 621, "fat": 53.3, "saturates": 4.3, "carbs": 4.8, "sugars": 4.8, "fiber": 12.1, "protein": 24.5, "salt": 0.01}, "comprar": true},
+    {"codigo": "8410188012092", "nome": "Flocos de milho", "marca": "Kellogg's", "embalagem": 500, "por100": {"kcal": 383.21, "fat": 0.9, "saturates": 0.2, "carbs": 84, "sugars": 8, "fiber": 3, "protein": 7, "salt": 1.1}, "comprar": true},
+    {"codigo": "8480000808585", "nome": "Húmus de grão", "marca": "Hacendado", "embalagem": 240, "quantidade": 2, "por100": {"kcal": 311, "fat": 25.8, "saturates": 3.3, "carbs": 11.1, "sugars": 1, "fiber": 5.5, "protein": 6, "salt": 0.85}, "comprar": true},
+    {"codigo": "4056489216162", "nome": "Pudim proteico de chocolate", "marca": "Milbona", "embalagem": 200, "quantidade": 4, "por100": {"kcal": 76, "fat": 1.5, "saturates": 1, "carbs": 5.2, "sugars": 4, "fiber": 0.9, "protein": 10, "salt": 0.12}, "comprar": true},
+    {"insa": "maca", "comprar": true},
+    {"insa": "salmao_grelhado", "comprar": true},
+    {"insa": "tomate", "comprar": true}
+  ],
+  "dietas": [
+    {
+      "nome": "Dia de semana",
+      "refeicoes": {
+        "Pequeno-almoço": [["4008713713411", 60], ["5411188115496", 250], ["banana", 120]],
+        "Almoço": [["frango_peito_cozido", 150], ["8076802085981", 90], ["tomate", 100], ["azeite", 10]],
+        "Lanche": [["5411188129318", 200], ["20005733", 20], ["maca", 150]],
+        "Jantar": [["4056489983507", 80], ["20002183", 100], ["ovo_cozido", 60], ["alface", 40]]
+      }
+    },
+    {
+      "nome": "Dia simples",
+      "refeicoes": {
+        "Pequeno-almoço": [["8410188012092", 60], ["5411188115496", 250], ["banana", 120]],
+        "Almoço": [["4056489983507", 160], ["frango_peito_cozido", 120], ["8480000808585", 50], ["tomate", 80]],
+        "Lanche": [["4056489216162", 200], ["20724696", 25]],
+        "Jantar": [["5000157024671", 300], ["ovo_cozido", 120], ["arroz_branco_cozido", 150]]
+      }
+    },
+    {
+      "nome": "Mais peixe",
+      "refeicoes": {
+        "Pequeno-almoço": [["4008713713411", 60], ["5411188129318", 200], ["maca", 150]],
+        "Almoço": [["8076802085981", 100], ["salmao_grelhado", 125], ["brocolos_cozidos", 150], ["azeite", 10]],
+        "Lanche": [["3046920028004", 20], ["20005733", 15]],
+        "Jantar": [["pescada_cozida", 180], ["batata_cozida", 300], ["brocolos_cozidos", 100], ["azeite", 10]]
+      }
+    }
+  ]
+}
